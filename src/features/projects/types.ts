@@ -42,11 +42,38 @@ export interface ProjectResource {
   file_path: string; // "image" only — path inside the "project-files" bucket
 }
 
+export type ProjectStatus = "onboarding" | "active" | "review" | "paused" | "completed";
+
+export const PROJECT_STAGES: Array<{
+  id: ProjectStatus;
+  label: string;
+  dotColor: string;
+  badgeClass: string;
+}> = [
+  { id: "onboarding", label: "Onboarding", dotColor: "#06b6d4", badgeClass: "bg-cyan-400/10 text-cyan-300 border-cyan-400/30" },
+  { id: "active", label: "Active", dotColor: "#8b5cf6", badgeClass: "bg-primary/15 text-primary-hover border-primary/30" },
+  { id: "review", label: "In Review", dotColor: "#f59e0b", badgeClass: "bg-amber-400/10 text-amber-300 border-amber-400/30" },
+  { id: "paused", label: "Paused", dotColor: "#a1a1aa", badgeClass: "bg-surface-hover text-muted border-border" },
+  { id: "completed", label: "Completed", dotColor: "#10b981", badgeClass: "bg-emerald-400/10 text-emerald-300 border-emerald-400/30" },
+];
+
+export type TaskPriority = "high" | "medium" | "low";
+
+export const TASK_PRIORITY_META: Record<
+  TaskPriority,
+  { label: string; dotColor: string; pillClass: string }
+> = {
+  high: { label: "High", dotColor: "#f87171", pillClass: "bg-red-500/15 text-red-400 border-red-500/30" },
+  medium: { label: "Medium", dotColor: "#fbbf24", pillClass: "bg-amber-400/10 text-amber-300 border-amber-400/30" },
+  low: { label: "Low", dotColor: "#a1a1aa", pillClass: "bg-surface-hover text-muted border-border" },
+};
+
 export interface ProjectRow {
   id: string;
   user_id: string;
   name: string;
   client: string;
+  status: ProjectStatus;
   description: string;
   tech_stack: string[];
   resources: ProjectResource[]; // stored as jsonb in Supabase
@@ -182,6 +209,8 @@ export interface BoardTaskRow {
   tag: string; // free-form label, '' when none
   assignee: string; // who's on it, '' when nobody
   due: string | null; // YYYY-MM-DD
+  priority: TaskPriority;
+  is_pinned: boolean;
   sort_order: number;
   created_at: string;
 }
@@ -211,9 +240,9 @@ export function projectInitials(name: string): string {
   return words.map((w) => w.charAt(0)).join("").slice(0, 2).toUpperCase() || "?";
 }
 
-// "5 nov" for a YYYY-MM-DD due date
+// "Dec 5" for a YYYY-MM-DD due date
 export function formatDue(due: string): string {
-  return new Date(`${due}T00:00:00`).toLocaleDateString("es-VE", {
+  return new Date(`${due}T00:00:00`).toLocaleDateString("en-US", {
     day: "numeric",
     month: "short",
   });
@@ -221,10 +250,85 @@ export function formatDue(due: string): string {
 
 // What a brand-new project's board starts with
 export const DEFAULT_BOARD_COLUMNS = [
-  { name: "Por hacer", color: "#a1a1aa" },
-  { name: "En progreso", color: "#a78bfa" },
-  { name: "Hecho", color: "#34d399" },
+  { name: "To Do", color: "#a1a1aa" },
+  { name: "In Progress", color: "#a78bfa" },
+  { name: "Done", color: "#34d399" },
 ];
+
+export const DONE_COLUMN_RE = /hecho|done|terminad|complet|listo|cerrad|finaliz/i;
+
+export function isDoneColumn(name: string): boolean {
+  return DONE_COLUMN_RE.test(name);
+}
+
+// USD and USDT are treated 1:1 in project dossier payment summaries
+const USD_EQUIVALENTS = new Set(["usd", "usdt"]);
+
+export function normalizeCurrencyGroup(currency: string): string {
+  const normalized = currency.trim().toLowerCase();
+  return USD_EQUIVALENTS.has(normalized) ? "usd" : normalized;
+}
+
+export interface DossierPaymentSummary {
+  paid: number;
+  total: number;
+  currency: string;
+}
+
+export interface ProjectDeliveryStats {
+  total: number;
+  done: number;
+  openCount: number;
+  overdue: number;
+  pct: number;
+  spotlight: BoardTaskRow | null;
+}
+
+const PRIORITY_ORDER: Record<TaskPriority, number> = { high: 0, medium: 1, low: 2 };
+
+export function computeProjectDeliveryStats(
+  columns: BoardColumnRow[],
+  tasks: BoardTaskRow[],
+  today: string
+): ProjectDeliveryStats {
+  const colById = new Map(columns.map((c) => [c.id, c]));
+  const done = tasks.filter((t) => {
+    const col = colById.get(t.column_id);
+    return col ? isDoneColumn(col.name) : false;
+  }).length;
+  const open = tasks.filter((t) => {
+    const col = colById.get(t.column_id);
+    return col ? !isDoneColumn(col.name) : true;
+  });
+  const overdue = open.filter((t) => t.due !== null && t.due < today).length;
+  const pct = tasks.length > 0 ? Math.round((done / tasks.length) * 100) : 0;
+
+  const spotlight =
+    [...open].sort((a, b) => {
+      if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
+      const aLate = a.due !== null && a.due < today;
+      const bLate = b.due !== null && b.due < today;
+      if (aLate !== bLate) return aLate ? -1 : 1;
+      if (a.due && b.due) {
+        const cmp = a.due.localeCompare(b.due);
+        if (cmp !== 0) return cmp;
+      } else if (a.due || b.due) {
+        return a.due ? -1 : 1;
+      }
+      const pDiff = PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority];
+      if (pDiff !== 0) return pDiff;
+      return b.created_at.localeCompare(a.created_at);
+    })[0] ?? null;
+
+  return {
+    total: tasks.length,
+    done,
+    openCount: open.length,
+    overdue,
+    pct,
+    spotlight,
+  };
+}
 
 // ============================================
 // MESSAGES (conversation between Andrés and the project's client)
@@ -252,7 +356,7 @@ export type ProjectAccess = "private" | "view" | "edit";
 
 // How each access level reads on the project list
 export const ACCESS_CHIP: Record<ProjectAccess, { label: string; className: string }> = {
-  private: { label: "Privado", className: "bg-surface-hover text-muted" },
-  view: { label: "Cliente puede ver", className: "bg-emerald-400/10 text-emerald-300" },
-  edit: { label: "Cliente puede editar", className: "bg-emerald-400/10 text-emerald-300" },
+  private: { label: "Private", className: "bg-surface-hover text-muted" },
+  view: { label: "Portal: View", className: "bg-emerald-400/10 text-emerald-300" },
+  edit: { label: "Portal: Edit", className: "bg-emerald-400/10 text-emerald-300" },
 };

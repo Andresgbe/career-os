@@ -20,9 +20,9 @@ const MAX_DELETE = 20;
 // con nexus_list porque no tienen un tipo *Row en el frontend.
 export const TABLES = {
   // Proyectos de la agencia
-  personal_projects: { module: "projects", about: "Proyectos (nombre, cliente, stack, hitos). resources trae links/notas; sus contraseñas salen ocultas.", columns: "name, client, description, tech_stack (array), resources (array), milestones (array de {id,title,done}), sort_order" },
+  personal_projects: { module: "projects", about: "Proyectos (nombre, cliente, estado CRM, stack, hitos). resources trae links/notas; sus contraseñas salen ocultas.", columns: "name, client, status (onboarding|active|review|paused|completed), description, tech_stack (array), resources (array), milestones (array de {id,title,done}), sort_order" },
   project_board_columns: { module: "projects", about: "Columnas del tablero Kanban de un proyecto (p. ej. Por hacer / En progreso / Hecho).", columns: "project_id, name, color, sort_order" },
-  project_board_tasks: { module: "projects", about: "Tareas del tablero de un proyecto. column_id dice en qué columna está; moverla = cambiar column_id.", columns: "project_id, column_id, title, tag, assignee, due (YYYY-MM-DD o null), sort_order" },
+  project_board_tasks: { module: "projects", about: "Tareas del tablero de un proyecto. column_id dice en qué columna está; moverla = cambiar column_id.", columns: "project_id, column_id, title, tag, assignee, due (YYYY-MM-DD o null), priority (high|medium|low), is_pinned, sort_order" },
   project_entries: { module: "projects", about: "Páginas/notas dentro de un proyecto (contenido en HTML).", columns: "project_id, title, content (HTML), code, table_data" },
   project_design_entries: { module: "projects", about: "Galerías de diseño de un proyecto.", columns: "project_id, title, images (array)" },
   project_dossier_sections: { module: "projects", about: "Expediente del proyecto: bloques de contenido o de pagos (visible_to_client decide si el cliente lo ve).", columns: "project_id, title, kind (content|payments), body (HTML), files (array), total_amount, total_currency, visible_to_client, sort_order" },

@@ -1418,3 +1418,21 @@ create policy "nexus update" on agency_finance_month_plans for update
   using (user_id = auth.uid() or public.nexus_can_edit('agency-finance'));
 create policy "nexus delete" on agency_finance_month_plans for delete
   using (user_id = auth.uid());
+
+
+-- ============================================================
+-- BLOQUE 36 — PROJECTS CRM (etapas del proyecto, prioridad y tareas fijadas)
+--
+-- Agrega status al proyecto (onboarding/active/review/paused/completed) y
+-- priority + is_pinned a las tareas del tablero para mostrarlas en Focus.
+-- Sin bloques DO: aditivo e idempotente, no toca datos existentes.
+-- ============================================================
+
+alter table personal_projects
+  add column if not exists status text not null default 'active'
+    check (status in ('onboarding', 'active', 'review', 'paused', 'completed'));
+
+alter table project_board_tasks
+  add column if not exists priority text not null default 'medium'
+    check (priority in ('high', 'medium', 'low')),
+  add column if not exists is_pinned boolean not null default false;

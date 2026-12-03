@@ -1,23 +1,89 @@
 import { supabase } from "../../lib/supabase";
 import { compressImage } from "../../lib/compressImage";
-import type {
-  DossierFile,
-  DossierKind,
-  DossierPaymentRow,
-  DossierSectionRow,
-  PrivateCredentialRow,
-  PrivateLinkRow,
-  ProjectRow,
-  ProjectResource,
-  ProjectMilestone,
-  ProjectEntryRow,
-  ProjectDesignEntryRow,
-  ProjectDesignImage,
-  BoardColumnRow,
-  BoardTaskRow,
-  ProjectMessageRow,
-  ProjectAccess,
+import {
+  normalizeCurrencyGroup,
+  PROJECT_STAGES,
+  type BoardColumnRow,
+  type BoardTaskRow,
+  type DossierFile,
+  type DossierKind,
+  type DossierPaymentRow,
+  type DossierPaymentSummary,
+  type DossierSectionRow,
+  type PrivateCredentialRow,
+  type PrivateLinkRow,
+  type ProjectAccess,
+  type ProjectDesignEntryRow,
+  type ProjectDesignImage,
+  type ProjectEntryRow,
+  type ProjectMessageRow,
+  type ProjectMilestone,
+  type ProjectResource,
+  type ProjectRow,
+  type ProjectStatus,
+  type TaskPriority,
 } from "./types";
+
+const STATUS_STORAGE_KEY = "projects-crm-status-overrides";
+const TASK_META_STORAGE_KEY = "projects-crm-task-meta";
+const VALID_STATUSES = new Set<ProjectStatus>(PROJECT_STAGES.map((s) => s.id));
+const VALID_PRIORITIES = new Set<TaskPriority>(["high", "medium", "low"]);
+
+function readStorageMap<T>(key: string): Record<string, T> {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as Record<string, T>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeStorageMap<T>(key: string, map: Record<string, T>) {
+  try {
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // ignore private mode
+  }
+}
+
+function getLocalProjectStatus(id: string): ProjectStatus | undefined {
+  const val = readStorageMap<ProjectStatus>(STATUS_STORAGE_KEY)[id];
+  return val && VALID_STATUSES.has(val) ? val : undefined;
+}
+
+function setLocalProjectStatus(id: string, status: ProjectStatus) {
+  const map = readStorageMap<ProjectStatus>(STATUS_STORAGE_KEY);
+  map[id] = status;
+  writeStorageMap(STATUS_STORAGE_KEY, map);
+}
+
+interface LocalTaskMeta {
+  priority?: TaskPriority;
+  is_pinned?: boolean;
+}
+
+function getLocalTaskMeta(id: string): LocalTaskMeta {
+  return readStorageMap<LocalTaskMeta>(TASK_META_STORAGE_KEY)[id] ?? {};
+}
+
+function setLocalTaskMeta(id: string, patch: LocalTaskMeta) {
+  const map = readStorageMap<LocalTaskMeta>(TASK_META_STORAGE_KEY);
+  map[id] = { ...(map[id] ?? {}), ...patch };
+  writeStorageMap(TASK_META_STORAGE_KEY, map);
+}
+
+function isMissingColumnError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const record = err as { code?: unknown; message?: unknown };
+  const code = typeof record.code === "string" ? record.code : "";
+  const msg = typeof record.message === "string" ? record.message : "";
+  return (
+    code === "42703" ||
+    code === "PGRST204" ||
+    msg.includes("schema cache") ||
+    (msg.includes("column") && msg.includes("does not exist"))
+  );
+}
 
 async function requireUser() {
   const {
@@ -30,11 +96,31 @@ async function requireUser() {
 // Supabase returns jsonb as raw JSON; ensure arrays are properly typed
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function normalizeProject(row: any): ProjectRow {
+  const dbStatus = VALID_STATUSES.has(row.status) ? (row.status as ProjectStatus) : undefined;
   return {
     ...row,
+    status: dbStatus ?? getLocalProjectStatus(row.id) ?? "active",
     tech_stack: Array.isArray(row.tech_stack) ? row.tech_stack : [],
     resources: Array.isArray(row.resources) ? row.resources : [],
     milestones: Array.isArray(row.milestones) ? row.milestones : [],
+  };
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function normalizeBoardTask(row: any): BoardTaskRow {
+  const local = getLocalTaskMeta(row.id);
+  const priority: TaskPriority = VALID_PRIORITIES.has(row.priority)
+    ? row.priority
+    : local.priority ?? "medium";
+  const is_pinned =
+    typeof row.is_pinned === "boolean" ? row.is_pinned : Boolean(local.is_pinned);
+  return {
+    ...row,
+    tag: row.tag ?? "",
+    assignee: row.assignee ?? "",
+    due: row.due ?? null,
+    priority,
+    is_pinned,
   };
 }
 
@@ -60,6 +146,7 @@ export async function getProject(id: string): Promise<ProjectRow> {
 export interface ProjectFormFields {
   name: string;
   client: string;
+  status?: ProjectStatus;
   description: string;
   tech_stack: string[];
   // Omitted by the project modal: links, credentials and the rest are
@@ -76,18 +163,30 @@ export async function saveProject(
   nextSortOrder: number
 ): Promise<ProjectRow> {
   if (existingId) {
-    const { data, error } = await supabase
+    const res = await supabase
       .from("personal_projects")
       .update(fields)
       .eq("id", existingId)
       .select("*")
       .single();
-    if (error) throw error;
-    return normalizeProject(data);
+    if (res.error && isMissingColumnError(res.error) && fields.status) {
+      const { status, ...rest } = fields;
+      setLocalProjectStatus(existingId, status);
+      const retry = await supabase
+        .from("personal_projects")
+        .update(rest)
+        .eq("id", existingId)
+        .select("*")
+        .single();
+      if (retry.error) throw retry.error;
+      return normalizeProject(retry.data);
+    }
+    if (res.error) throw res.error;
+    return normalizeProject(res.data);
   }
 
   const user = await requireUser();
-  const { data, error } = await supabase
+  const res = await supabase
     .from("personal_projects")
     .insert({
       user_id: user.id,
@@ -97,8 +196,38 @@ export async function saveProject(
     })
     .select("*")
     .single();
-  if (error) throw error;
-  return normalizeProject(data);
+  if (res.error && isMissingColumnError(res.error) && fields.status) {
+    const { status, ...rest } = fields;
+    const retry = await supabase
+      .from("personal_projects")
+      .insert({
+        user_id: user.id,
+        sort_order: nextSortOrder,
+        resources: [],
+        ...rest,
+      })
+      .select("*")
+      .single();
+    if (retry.error) throw retry.error;
+    setLocalProjectStatus(retry.data.id, status);
+    return normalizeProject(retry.data);
+  }
+  if (res.error) throw res.error;
+  return normalizeProject(res.data);
+}
+
+export async function updateProjectStatus(id: string, status: ProjectStatus): Promise<void> {
+  const { error } = await supabase
+    .from("personal_projects")
+    .update({ status })
+    .eq("id", id);
+  if (error) {
+    if (isMissingColumnError(error)) {
+      setLocalProjectStatus(id, status);
+      return;
+    }
+    throw error;
+  }
 }
 
 export async function deleteProject(id: string): Promise<void> {
@@ -328,16 +457,16 @@ export async function getBoard(
   ]);
   if (cols.error) throw cols.error;
   if (tasks.error) throw tasks.error;
-  return { columns: cols.data ?? [], tasks: tasks.data ?? [] };
+  return {
+    columns: (cols.data ?? []) as BoardColumnRow[],
+    tasks: (tasks.data ?? []).map(normalizeBoardTask),
+  };
 }
 
-// Columns and task counts for every project the user can see, for the list
+// Columns and tasks for every project the user can see, for the CRM list
 export async function getBoardSummaries(): Promise<{
   columns: BoardColumnRow[];
-  tasks: Pick<
-    BoardTaskRow,
-    "id" | "project_id" | "column_id" | "title" | "tag" | "due" | "created_at"
-  >[];
+  tasks: BoardTaskRow[];
 }> {
   const [cols, tasks] = await Promise.all([
     supabase
@@ -346,11 +475,15 @@ export async function getBoardSummaries(): Promise<{
       .order("sort_order", { ascending: true }),
     supabase
       .from("project_board_tasks")
-      .select("id, project_id, column_id, title, tag, due, created_at"),
+      .select("*")
+      .order("sort_order", { ascending: true }),
   ]);
   if (cols.error) throw cols.error;
   if (tasks.error) throw tasks.error;
-  return { columns: cols.data ?? [], tasks: tasks.data ?? [] };
+  return {
+    columns: (cols.data ?? []) as BoardColumnRow[],
+    tasks: (tasks.data ?? []).map(normalizeBoardTask),
+  };
 }
 
 export async function addBoardColumn(
@@ -399,30 +532,68 @@ export async function addBoardTask(
   projectId: string,
   columnId: string,
   title: string,
-  sortOrder: number
+  sortOrder: number,
+  extra?: { priority?: TaskPriority; is_pinned?: boolean; due?: string | null }
 ): Promise<BoardTaskRow> {
   const user = await requireUser();
-  const { data, error } = await supabase
+  const payload = {
+    user_id: user.id,
+    project_id: projectId,
+    column_id: columnId,
+    title,
+    sort_order: sortOrder,
+    ...(extra?.priority ? { priority: extra.priority } : {}),
+    ...(extra?.is_pinned !== undefined ? { is_pinned: extra.is_pinned } : {}),
+    ...(extra?.due !== undefined ? { due: extra.due } : {}),
+  };
+  const res = await supabase
     .from("project_board_tasks")
-    .insert({
-      user_id: user.id,
-      project_id: projectId,
-      column_id: columnId,
-      title,
-      sort_order: sortOrder,
-    })
+    .insert(payload)
     .select("*")
     .single();
-  if (error) throw error;
-  return data as BoardTaskRow;
+  if (res.error && isMissingColumnError(res.error)) {
+    const retry = await supabase
+      .from("project_board_tasks")
+      .insert({
+        user_id: user.id,
+        project_id: projectId,
+        column_id: columnId,
+        title,
+        sort_order: sortOrder,
+        ...(extra?.due !== undefined ? { due: extra.due } : {}),
+      })
+      .select("*")
+      .single();
+    if (retry.error) throw retry.error;
+    setLocalTaskMeta(retry.data.id, {
+      priority: extra?.priority,
+      is_pinned: extra?.is_pinned,
+    });
+    return normalizeBoardTask(retry.data);
+  }
+  if (res.error) throw res.error;
+  return normalizeBoardTask(res.data);
 }
 
 export async function updateBoardTask(
   id: string,
-  fields: Partial<Pick<BoardTaskRow, "title" | "tag" | "assignee" | "due">>
+  fields: Partial<Pick<BoardTaskRow, "title" | "tag" | "assignee" | "due" | "priority" | "is_pinned">>
 ): Promise<void> {
   const { error } = await supabase.from("project_board_tasks").update(fields).eq("id", id);
-  if (error) throw error;
+  if (error) {
+    if (isMissingColumnError(error)) {
+      const { priority, is_pinned, ...rest } = fields;
+      if (priority !== undefined || is_pinned !== undefined) {
+        setLocalTaskMeta(id, { priority, is_pinned });
+      }
+      if (Object.keys(rest).length > 0) {
+        const retry = await supabase.from("project_board_tasks").update(rest).eq("id", id);
+        if (retry.error) throw retry.error;
+      }
+      return;
+    }
+    throw error;
+  }
 }
 
 // Saves the position of every task that moved after a drag
@@ -535,6 +706,36 @@ export async function getUnreadCount(projectId: string): Promise<number> {
   const { count, error } = await query;
   if (error) throw error;
   return count ?? 0;
+}
+
+export async function getAllUnreadCounts(): Promise<Record<string, number>> {
+  const user = await requireUser();
+  const [readsRes, msgsRes] = await Promise.all([
+    supabase
+      .from("project_message_reads")
+      .select("project_id, last_read_at")
+      .eq("user_id", user.id),
+    supabase
+      .from("project_messages")
+      .select("project_id, created_at")
+      .neq("user_id", user.id),
+  ]);
+  if (readsRes.error) throw readsRes.error;
+  if (msgsRes.error) throw msgsRes.error;
+
+  const lastReadByProject = new Map<string, string>();
+  for (const r of readsRes.data ?? []) {
+    if (r.last_read_at) lastReadByProject.set(r.project_id, r.last_read_at);
+  }
+
+  const counts: Record<string, number> = {};
+  for (const m of msgsRes.data ?? []) {
+    const lastRead = lastReadByProject.get(m.project_id);
+    if (!lastRead || m.created_at > lastRead) {
+      counts[m.project_id] = (counts[m.project_id] ?? 0) + 1;
+    }
+  }
+  return counts;
 }
 
 // ============================================
@@ -847,4 +1048,57 @@ export async function updateDossierPayment(
 export async function deleteDossierPayment(id: string): Promise<void> {
   const { error } = await supabase.from("project_dossier_payments").delete().eq("id", id);
   if (error) throw error;
+}
+
+export async function getDossierPaymentSummaries(): Promise<
+  Record<string, DossierPaymentSummary>
+> {
+  const { data: sections, error: secErr } = await supabase
+    .from("project_dossier_sections")
+    .select("id, project_id, total_amount, total_currency")
+    .eq("kind", "payments");
+  if (secErr) throw secErr;
+  if (!sections || sections.length === 0) return {};
+
+  const sectionIds = sections.map((s) => s.id as string);
+  const { data: payments, error: payErr } = await supabase
+    .from("project_dossier_payments")
+    .select("section_id, amount, currency")
+    .in("section_id", sectionIds);
+  if (payErr) throw payErr;
+
+  const bySection = new Map<string, Array<{ amount: number; currency: string }>>();
+  for (const p of payments ?? []) {
+    const list = bySection.get(p.section_id) ?? [];
+    list.push({ amount: Number(p.amount ?? 0), currency: String(p.currency ?? "USD") });
+    bySection.set(p.section_id, list);
+  }
+
+  const summaries: Record<string, DossierPaymentSummary> = {};
+  for (const s of sections) {
+    const total = s.total_amount == null ? 0 : Number(s.total_amount);
+    const totalCurrency = String(s.total_currency || "USD");
+    const group = normalizeCurrencyGroup(totalCurrency);
+    const secPayments = bySection.get(s.id) ?? [];
+    const paid = secPayments
+      .filter((p) => normalizeCurrencyGroup(p.currency) === group)
+      .reduce((acc, p) => acc + p.amount, 0);
+
+    if (total === 0 && paid === 0) continue;
+    const prev = summaries[s.project_id];
+    if (!prev) {
+      summaries[s.project_id] = {
+        paid: Math.round(paid * 100) / 100,
+        total: Math.round(total * 100) / 100,
+        currency: totalCurrency,
+      };
+    } else if (normalizeCurrencyGroup(prev.currency) === group) {
+      summaries[s.project_id] = {
+        paid: Math.round((prev.paid + paid) * 100) / 100,
+        total: Math.round((prev.total + total) * 100) / 100,
+        currency: prev.currency,
+      };
+    }
+  }
+  return summaries;
 }
