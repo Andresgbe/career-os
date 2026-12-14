@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, Clock, ListTodo, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Clock, ListTodo, Plus, Repeat, Trash2, X } from "lucide-react";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { errorMessage } from "../../lib/errors";
 import { monthGrid, monthKeyOf, shiftMonth, toISODate, todayISO } from "../content/types";
@@ -14,6 +14,7 @@ import {
   KINDS,
   longDayLabel,
   monthTitle,
+  occursOnDate,
   sortEvents,
   type CalendarEvent,
   type EventKind,
@@ -60,7 +61,7 @@ export default function CalendarPanel() {
       .catch(() => {});
   }, []);
 
-  const eventsOn = (date: string) => events.filter((e) => e.event_date === date).sort(sortEvents);
+  const eventsOn = (date: string) => events.filter((e) => occursOnDate(e, date)).sort(sortEvents);
   const tasksOn = (date: string) =>
     assistantTasks.filter((t) => t.due_date === date && t.status !== "hecha");
 
@@ -118,7 +119,14 @@ export default function CalendarPanel() {
               const evs = eventsOn(date);
               const tks = tasksOn(date);
               const items = [
-                ...evs.map((e) => ({ key: e.id, label: e.title, cls: KIND_CLASS[e.kind], dot: KIND_DOT[e.kind], done: e.done, time: e.event_time })),
+                ...evs.map((e) => ({
+                  key: e.id,
+                  label: e.repeat === "monthly" ? `↻ ${e.title}` : e.title,
+                  cls: KIND_CLASS[e.kind],
+                  dot: KIND_DOT[e.kind],
+                  done: e.done,
+                  time: e.event_time,
+                })),
                 ...tks.map((t) => ({ key: `t${t.id}`, label: t.title, cls: "bg-surface-hover text-muted", dot: "bg-muted", done: false, time: "" })),
               ];
               const extra = items.length - MAX_CHIPS;
@@ -217,6 +225,7 @@ function DayModal({
   const [title, setTitle] = useState("");
   const [time, setTime] = useState("");
   const [kind, setKind] = useState<EventKind>("recordatorio");
+  const [repeatMonthly, setRepeatMonthly] = useState(false);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<CalendarEvent | null>(null);
@@ -233,9 +242,17 @@ function DayModal({
     if (!t || saving) return;
     setSaving(true);
     try {
-      await addEvent({ title: t, notes: notes.trim(), event_date: date, event_time: time, kind });
+      await addEvent({
+        title: t,
+        notes: notes.trim(),
+        event_date: date,
+        event_time: time,
+        kind,
+        repeat: repeatMonthly ? "monthly" : "none",
+      });
       setTitle("");
       setTime("");
+      setRepeatMonthly(false);
       setNotes("");
       onChange();
     } catch (err) {
@@ -302,6 +319,12 @@ function DayModal({
                     <span className={`text-[10px] font-medium rounded px-1.5 py-0.5 ${KIND_CLASS[ev.kind]}`}>
                       {KIND_LABEL[ev.kind]}
                     </span>
+                    {ev.repeat === "monthly" && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium rounded px-1.5 py-0.5 bg-primary/15 text-primary-hover">
+                        <Repeat className="w-2.5 h-2.5" />
+                        Mensual
+                      </span>
+                    )}
                     {ev.event_time && (
                       <span className="flex items-center gap-1 text-[11px] text-muted">
                         <Clock className="w-3 h-3" />
@@ -355,6 +378,16 @@ function DayModal({
               className={inputClass}
             />
           </div>
+          <label className="flex items-center gap-2 text-xs text-muted hover:text-foreground cursor-pointer select-none py-1">
+            <input
+              type="checkbox"
+              checked={repeatMonthly}
+              onChange={(e) => setRepeatMonthly(e.target.checked)}
+              className="rounded border-border accent-primary"
+            />
+            <Repeat className="w-3.5 h-3.5 text-primary" />
+            Repetir todos los meses (ej. suscripciones)
+          </label>
           <textarea
             value={notes}
             onChange={(e) => setNotes(e.target.value)}

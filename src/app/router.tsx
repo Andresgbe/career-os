@@ -13,6 +13,7 @@ import ProjectsPage from "../features/projects/ProjectsPage";
 import ProjectWorkspacePage from "../features/projects/ProjectWorkspacePage";
 import FinancePage from "../features/finance/FinancePage";
 import AgencyFinancePage from "../features/agency-finance/AgencyFinancePage";
+import ReportsPage from "../features/reports/ReportsPage";
 import PasswordsPage from "../features/passwords/PasswordsPage";
 import PipelinePage from "../features/pipeline/PipelinePage";
 import LoginPage from "../features/auth/LoginPage";
@@ -56,6 +57,7 @@ export const router = createBrowserRouter([
       },
       { path: "finance", element: guard("finance", <FinancePage />) },
       { path: "agency-finance", element: guard("agency-finance", <AgencyFinancePage />) },
+      { path: "reports", element: guard("reports", <ReportsPage />) },
       { path: "passwords", element: guard("passwords", <PasswordsPage />) },
       { path: "pipeline", element: guard("pipeline", <PipelinePage />) },
       {

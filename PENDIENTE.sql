@@ -1423,16 +1423,130 @@ create policy "nexus delete" on agency_finance_month_plans for delete
 -- ============================================================
 -- BLOQUE 36 — PROJECTS CRM (etapas del proyecto, prioridad y tareas fijadas)
 --
--- Agrega status al proyecto (onboarding/active/review/paused/completed) y
--- priority + is_pinned a las tareas del tablero para mostrarlas en Focus.
--- Sin bloques DO: aditivo e idempotente, no toca datos existentes.
+-- Actualiza el constraint de status en personal_projects (migra 'planning' ->
+-- 'onboarding' y otros estados heredados -> 'active') y agrega priority +
+-- is_pinned a las tareas del tablero para mostrarlas en Focus.
+-- Sin bloques DO: idempotente, conserva los datos existentes.
 -- ============================================================
 
 alter table personal_projects
-  add column if not exists status text not null default 'active'
+  add column if not exists status text not null default 'active';
+
+alter table personal_projects
+  drop constraint if exists personal_projects_status_check;
+
+update personal_projects
+  set status = case
+    when status = 'planning' then 'onboarding'
+    when status in ('onboarding', 'active', 'review', 'paused', 'completed') then status
+    else 'active'
+  end;
+
+alter table personal_projects
+  alter column status set default 'active',
+  add constraint personal_projects_status_check
     check (status in ('onboarding', 'active', 'review', 'paused', 'completed'));
 
 alter table project_board_tasks
   add column if not exists priority text not null default 'medium'
     check (priority in ('high', 'medium', 'low')),
   add column if not exists is_pinned boolean not null default false;
+
+
+-- ============================================================
+-- BLOQUE 37 — EVENTOS MENSUALES EN CALENDARIO
+--
+-- Agrega repeat ('none' | 'monthly') a calendar_events para suscripciones y
+-- recordatorios que se repiten el mismo día todos los meses.
+-- ============================================================
+
+alter table calendar_events
+  add column if not exists repeat text not null default 'none'
+    check (repeat in ('none', 'monthly'));
+
+
+-- ============================================================
+-- BLOQUE 38 — REPORTS (reportes por categorías / entornos con texto y PDFs)
+--
+-- Categorías/entornos personalizables (redes sociales, finanzas, pagos, etc.)
+-- y reportes en Markdown/texto + archivos PDF adjuntos en bucket privado.
+-- Sin bloques DO: idempotente, se puede volver a correr.
+-- ============================================================
+
+create table if not exists report_categories (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  name text not null default '',
+  description text not null default '',
+  color text not null default '#8b5cf6',
+  sort_order integer not null default 0,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists report_categories_user_idx
+  on report_categories (user_id, sort_order);
+
+create table if not exists report_entries (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  category_id uuid references report_categories(id) on delete set null,
+  title text not null default '',
+  period_label text not null default '',
+  report_date date not null default current_date,
+  summary text not null default '',
+  content text not null default '',
+  files jsonb not null default '[]'::jsonb,
+  pinned boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists report_entries_user_date_idx
+  on report_entries (user_id, report_date desc, created_at desc);
+
+alter table report_categories enable row level security;
+alter table report_entries enable row level security;
+
+drop policy if exists "nexus read" on report_categories;
+drop policy if exists "nexus insert" on report_categories;
+drop policy if exists "nexus update" on report_categories;
+drop policy if exists "nexus delete" on report_categories;
+create policy "nexus read" on report_categories for select
+  using (user_id = auth.uid() or public.nexus_can_view('reports'));
+create policy "nexus insert" on report_categories for insert
+  with check (user_id = auth.uid() and (public.nexus_is_admin() or public.nexus_can_edit('reports')));
+create policy "nexus update" on report_categories for update
+  using (user_id = auth.uid() or public.nexus_can_edit('reports'));
+create policy "nexus delete" on report_categories for delete
+  using (user_id = auth.uid());
+
+drop policy if exists "nexus read" on report_entries;
+drop policy if exists "nexus insert" on report_entries;
+drop policy if exists "nexus update" on report_entries;
+drop policy if exists "nexus delete" on report_entries;
+create policy "nexus read" on report_entries for select
+  using (user_id = auth.uid() or public.nexus_can_view('reports'));
+create policy "nexus insert" on report_entries for insert
+  with check (user_id = auth.uid() and (public.nexus_is_admin() or public.nexus_can_edit('reports')));
+create policy "nexus update" on report_entries for update
+  using (user_id = auth.uid() or public.nexus_can_edit('reports'));
+create policy "nexus delete" on report_entries for delete
+  using (user_id = auth.uid());
+
+-- Bucket privado para PDFs y adjuntos de reportes
+insert into storage.buckets (id, name, public)
+values ('reports', 'reports', false)
+on conflict (id) do update set public = false;
+
+drop policy if exists "reports read" on storage.objects;
+drop policy if exists "reports insert" on storage.objects;
+drop policy if exists "reports update" on storage.objects;
+drop policy if exists "reports delete" on storage.objects;
+create policy "reports read" on storage.objects for select
+  using (bucket_id = 'reports' and (public.nexus_is_admin() or public.nexus_can_view('reports')));
+create policy "reports insert" on storage.objects for insert
+  with check (bucket_id = 'reports' and (public.nexus_is_admin() or public.nexus_can_edit('reports')));
+create policy "reports update" on storage.objects for update
+  using (bucket_id = 'reports' and (public.nexus_is_admin() or public.nexus_can_edit('reports')));
+create policy "reports delete" on storage.objects for delete
+  using (bucket_id = 'reports' and public.nexus_is_admin());

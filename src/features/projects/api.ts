@@ -85,6 +85,18 @@ function isMissingColumnError(err: unknown): boolean {
   );
 }
 
+function isStatusConstraintError(err: unknown): boolean {
+  if (!err || typeof err !== "object") return false;
+  const record = err as { code?: unknown; message?: unknown };
+  const code = typeof record.code === "string" ? record.code : "";
+  const msg = typeof record.message === "string" ? record.message : "";
+  return code === "23514" || msg.includes("personal_projects_status_check");
+}
+
+function isStatusSchemaFallback(err: unknown): boolean {
+  return isMissingColumnError(err) || isStatusConstraintError(err);
+}
+
 async function requireUser() {
   const {
     data: { user },
@@ -169,7 +181,7 @@ export async function saveProject(
       .eq("id", existingId)
       .select("*")
       .single();
-    if (res.error && isMissingColumnError(res.error) && fields.status) {
+    if (res.error && isStatusSchemaFallback(res.error) && fields.status) {
       const { status, ...rest } = fields;
       setLocalProjectStatus(existingId, status);
       const retry = await supabase
@@ -196,7 +208,7 @@ export async function saveProject(
     })
     .select("*")
     .single();
-  if (res.error && isMissingColumnError(res.error) && fields.status) {
+  if (res.error && isStatusSchemaFallback(res.error) && fields.status) {
     const { status, ...rest } = fields;
     const retry = await supabase
       .from("personal_projects")
@@ -222,7 +234,7 @@ export async function updateProjectStatus(id: string, status: ProjectStatus): Pr
     .update({ status })
     .eq("id", id);
   if (error) {
-    if (isMissingColumnError(error)) {
+    if (isStatusSchemaFallback(error)) {
       setLocalProjectStatus(id, status);
       return;
     }
