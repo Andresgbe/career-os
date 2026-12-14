@@ -58,13 +58,6 @@ export const TABLES = {
   agency_finance_fixed_items: { module: "agency-finance", about: "Costos fijos recurrentes de la agencia (software, renta, servicios).", columns: "name, vendor, category_id, default_amount, default_rate_code, due_day, active, notes, sort_order" },
   agency_finance_transactions: { module: "agency-finance", about: "Movimientos de la agencia (ingresos, gastos fijos, variables, nómina, pagados o pendientes).", columns: "kind (income|expense), cost_type (fixed|variable|payroll|other), status (paid|pending), occurred_on (YYYY-MM-DD), description, counterparty, category_id, payroll_member_id, fixed_item_id, amount, currency, rate_per_usd, rate_label, amount_usd, note" },
   agency_finance_month_plans: { module: "agency-finance", about: "Presupuesto mensual planificado de la agencia (meta de ingresos, tope de gastos y category_budgets jsonb).", columns: "month (YYYY-MM), planned_income, planned_expense, category_budgets, notes, updated_at" },
-  // Universidad
-  grades_subjects: { module: "grades", about: "Materias.", columns: "name, color, sort_order, eval_plan_text, eval_plan_images (array)" },
-  grades_evaluations: { module: "grades", about: "Evaluaciones de una materia (nota sobre 20, peso en %).", columns: "subject_id, name, weight, grade (o null), eval_date (YYYY-MM-DD), sort_order" },
-  grades_weeks: { module: "grades", about: "Semanas de una materia con temas y notas.", columns: "subject_id, week_number, start_date, end_date, topics (array), notes (HTML), code, resources (array)" },
-  grades_schedule_people: { module: "grades", about: "Personas del horario.", columns: "name, color, sort_order" },
-  grades_schedule_blocks: { module: "grades", about: "Bloques del horario semanal.", columns: "person_id, day, start_time (HH:MM), end_time (HH:MM), subject, color" },
-  grades_payment_plans: { module: "grades", about: "Planes de pago de la universidad.", columns: "name, cuota_inicial, mes_2, mes_3, mes_4, mes_5, ci, subjects (array), sort_order" },
   // Salud
   medical_history: { module: "medical", about: "Historial médico (consultas, estudios).", columns: "entry_date (YYYY-MM-DD), entry_type, place, professional, notes" },
   medical_contacts: { module: "medical", about: "Contactos médicos.", columns: "name, description, phones (array), location" },

@@ -123,7 +123,6 @@ const SECTIONS = [
   "motorcycle",
   "medical",
   "content",
-  "grades",
   "projects",
   "pipeline",
   "finance",
@@ -150,18 +149,9 @@ server.registerTool(
     const { supabase } = await getSession();
     const today = caracasToday();
 
-    const [schedule, ideas, evals, subjects, projects] =
+    const [ideas, projects] =
       await Promise.all([
-        soft(
-          "schedule",
-          supabase.from("grades_schedule_blocks").select("*").is("person_id", null)
-        ),
         soft("content_ideas", supabase.from("content_ideas").select("*")),
-        soft(
-          "evaluations",
-          supabase.from("grades_evaluations").select("*").not("eval_date", "is", null)
-        ),
-        soft("subjects", supabase.from("grades_subjects").select("id,name")),
         soft("projects", supabase.from("personal_projects").select("*")),
       ]);
 
@@ -176,30 +166,9 @@ server.registerTool(
       supabase.from("knowledge_docs").select("title,folder_id,section")
     );
 
-    const notes = [schedule, ideas, evals, subjects, projects]
+    const notes = [ideas, projects]
       .filter((r) => r.error)
       .map((r) => `${r.label}: ${r.error}`);
-
-    const subjectName = new Map((subjects.data ?? []).map((s) => [s.id, s.name]));
-
-    const todaysClasses =
-      today.dayIndex === null
-        ? []
-        : (schedule.data ?? [])
-            .filter((b) => b.day === today.dayIndex)
-            .sort((a, b) => a.start_time.localeCompare(b.start_time))
-            .map((b) => `${b.start_time}-${b.end_time} ${b.subject}`);
-
-    const upcomingEvals = (evals.data ?? [])
-      .filter((e) => e.eval_date >= today.date && e.grade == null)
-      .sort((a, b) => a.eval_date.localeCompare(b.eval_date))
-      .slice(0, 10)
-      .map((e) => ({
-        date: e.eval_date,
-        subject: subjectName.get(e.subject_id) ?? null,
-        name: e.name,
-        weight: e.weight,
-      }));
 
     const openIdeas = (ideas.data ?? [])
       .filter((i) => !(i.script_done && i.recorded && i.edited))
@@ -226,8 +195,6 @@ server.registerTool(
             nota: 'Contexto principal de Andrés (quién es, salud, agencia, universidad, finanzas...). Abre lo que necesites con la herramienta "brain" antes de trabajar.',
           }
         : "vacío",
-      clases_de_hoy: todaysClasses,
-      evaluaciones_proximas: upcomingEvals,
       ideas_de_contenido_abiertas: openIdeas.slice(0, 15),
       proyectos: (projects.data ?? []).map((p) => ({
         id: p.id,
@@ -1981,101 +1948,6 @@ server.registerTool(
       leads_por_pieza: pieces.filter((x) => x.leads > 0).map((x) => ({ pieza: x.pieza, leads: x.leads })),
       faltan,
     });
-  })
-);
-
-server.registerTool(
-  "get_schedule",
-  {
-    description:
-      "Horario de clases de la semana (lunes a viernes). Por defecto el suyo; " +
-      "puede traer el de un amigo registrado para comparar disponibilidad.",
-    inputSchema: z.object({
-      person: z
-        .string()
-        .optional()
-        .describe('Nombre de un amigo; omitir para su propio horario; "todos" para todos'),
-    }),
-  },
-  tool(async ({ person }) => {
-    const { supabase } = await getSession();
-    const [{ data: people }, { data: blocks, error }] = await Promise.all([
-      supabase.from("grades_schedule_people").select("*"),
-      supabase.from("grades_schedule_blocks").select("*"),
-    ]);
-    if (error) throw new Error(error.message);
-
-    const DAYS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes"];
-    const nameById = new Map((people ?? []).map((p) => [p.id, p.name]));
-
-    let filtered = blocks ?? [];
-    if (!person) {
-      filtered = filtered.filter((b) => !b.person_id);
-    } else if (person.toLowerCase() !== "todos") {
-      const match = (people ?? []).find(
-        (p) => p.name.toLowerCase() === person.toLowerCase()
-      );
-      if (!match)
-        throw new Error(
-          `No existe el amigo "${person}". Registrados: ${
-            (people ?? []).map((p) => p.name).join(", ") || "ninguno"
-          }`
-        );
-      filtered = filtered.filter((b) => b.person_id === match.id);
-    }
-
-    const out = {};
-    for (const b of filtered.sort((a, b) => a.start_time.localeCompare(b.start_time))) {
-      const day = DAYS[b.day] ?? `día ${b.day}`;
-      const who = b.person_id ? nameById.get(b.person_id) ?? "?" : "yo";
-      (out[day] ??= []).push(
-        `${b.start_time}-${b.end_time} ${b.subject}${person?.toLowerCase() === "todos" ? ` [${who}]` : ""}`
-      );
-    }
-    return ok({ hoy: caracasToday(), horario: out });
-  })
-);
-
-server.registerTool(
-  "list_subjects",
-  {
-    description:
-      "Materias de la universidad con sus evaluaciones, notas, promedio " +
-      "acumulado y el plan de evaluación si lo tiene adjunto.",
-    inputSchema: z.object({}),
-  },
-  tool(async () => {
-    const { supabase } = await getSession();
-    const [{ data: subjects, error }, { data: evals }] = await Promise.all([
-      supabase.from("grades_subjects").select("*").order("sort_order"),
-      supabase.from("grades_evaluations").select("*").order("sort_order"),
-    ]);
-    if (error) throw new Error(error.message);
-
-    return ok(
-      (subjects ?? []).map((s) => {
-        const mine = (evals ?? []).filter((e) => e.subject_id === s.id);
-        const earned = mine.reduce(
-          (acc, e) => acc + (e.grade == null ? 0 : (e.grade / 20) * (20 * (e.weight / 100))),
-          0
-        );
-        const planText = (s.eval_plan_text ?? "").replace(/<[^>]*>/g, " ").trim();
-        return {
-          id: s.id,
-          name: s.name,
-          acumulado: Number(earned.toFixed(2)),
-          peso_evaluado: mine.reduce((a, e) => a + (e.grade == null ? 0 : e.weight), 0),
-          evaluaciones: mine.map((e) => ({
-            name: e.name,
-            weight: e.weight,
-            grade: e.grade,
-            date: e.eval_date,
-          })),
-          plan_de_evaluacion: planText || null,
-          plan_imagenes: Array.isArray(s.eval_plan_images) ? s.eval_plan_images.length : 0,
-        };
-      })
-    );
   })
 );
 

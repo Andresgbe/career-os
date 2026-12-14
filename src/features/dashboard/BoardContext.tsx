@@ -20,10 +20,25 @@ import {
 import type { ColumnRow, ModulePositionRow } from "./types";
 
 const DEFAULT_COLUMN_NAME = "Módulos";
+const DISABLED_MODULES_KEY = "nexus:disabled-modules";
+
+function readDisabledModules(): string[] {
+  try {
+    const raw = localStorage.getItem(DISABLED_MODULES_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 interface BoardContextValue {
   columns: ColumnRow[];
   positions: ModulePositionRow[];
+  disabledModules: string[];
+  isModuleDisabled: (moduleId: string) => boolean;
+  disableModule: (moduleId: string) => void;
+  enableModule: (moduleId: string) => void;
   loading: boolean;
   loadError: string;
   setColumns: Dispatch<SetStateAction<ColumnRow[]>>;
@@ -42,8 +57,37 @@ export function BoardProvider({ children }: { children: ReactNode }) {
   const { canView, isAdmin, loading: permissionsLoading } = usePermissions();
   const [columns, setColumns] = useState<ColumnRow[]>([]);
   const [positions, setPositions] = useState<ModulePositionRow[]>([]);
+  const [disabledModules, setDisabledModules] = useState<string[]>(readDisabledModules);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
+
+  function persistDisabled(next: string[]) {
+    try {
+      localStorage.setItem(DISABLED_MODULES_KEY, JSON.stringify(next));
+    } catch {
+      // private mode
+    }
+  }
+
+  const isModuleDisabled = (moduleId: string) => disabledModules.includes(moduleId);
+
+  const disableModule = (moduleId: string) => {
+    setDisabledModules((prev) => {
+      if (prev.includes(moduleId)) return prev;
+      const next = [...prev, moduleId];
+      persistDisabled(next);
+      return next;
+    });
+  };
+
+  const enableModule = (moduleId: string) => {
+    setDisabledModules((prev) => {
+      if (!prev.includes(moduleId)) return prev;
+      const next = prev.filter((id) => id !== moduleId);
+      persistDisabled(next);
+      return next;
+    });
+  };
   // El sembrado inserta filas. En StrictMode el efecto corre dos veces, y
   // dos pasadas sobre un tablero vacío chocan contra la clave única
   // (user_id, module_id). Se siembra una sola vez por montaje.
@@ -99,6 +143,10 @@ export function BoardProvider({ children }: { children: ReactNode }) {
       value={{
         columns,
         positions,
+        disabledModules,
+        isModuleDisabled,
+        disableModule,
+        enableModule,
         // Un invitado no carga tablero, así que nunca está esperando por uno
         loading: isAdmin ? loading : false,
         loadError,

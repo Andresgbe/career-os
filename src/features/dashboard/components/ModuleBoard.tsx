@@ -1,7 +1,7 @@
 import { errorMessage } from "../../../lib/errors";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Plus, X, ChevronDown, ChevronRight } from "lucide-react";
+import { Plus, X, ChevronDown, ChevronRight, EyeOff } from "lucide-react";
 import { DragDropContext, Droppable, Draggable } from "@hello-pangea/dnd";
 import type { DropResult } from "@hello-pangea/dnd";
 import { MODULES } from "../../../lib/modules";
@@ -11,8 +11,16 @@ import type { ColumnRow, ModulePositionRow } from "../types";
 import { useBoardContext } from "../BoardContext";
 
 export default function ModuleBoard() {
-  const { columns, positions, loading, loadError, setColumns, setPositions } =
-    useBoardContext();
+  const {
+    columns,
+    positions,
+    isModuleDisabled,
+    disableModule,
+    loading,
+    loadError,
+    setColumns,
+    setPositions,
+  } = useBoardContext();
   const { canView } = usePermissions();
   const [error, setError] = useState("");
 
@@ -129,7 +137,9 @@ export default function ModuleBoard() {
         .sort((a, b) => a.sort_order - b.sort_order)
         .map((p) => ({
           position: p,
-          module: MODULES.find((m) => m.id === p.module_id && canView(m.id)),
+          module: MODULES.find(
+            (m) => m.id === p.module_id && canView(m.id) && !isModuleDisabled(m.id)
+          ),
         }))
         .filter((x): x is { position: ModulePositionRow; module: (typeof MODULES)[number] } => !!x.module),
     }));
@@ -229,7 +239,22 @@ export default function ModuleBoard() {
                                   <div className="p-1.5 rounded-lg bg-surface-hover group-hover:bg-primary/20 transition-colors flex-shrink-0">
                                     <Icon className="w-4 h-4 text-primary" />
                                   </div>
-                                  <span className="text-sm font-medium truncate">{module.name}</span>
+                                  <span className="text-sm font-medium truncate flex-1 min-w-0">
+                                    {module.name}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      disableModule(module.id);
+                                    }}
+                                    title="Deshabilitar módulo"
+                                    aria-label={`Deshabilitar ${module.name}`}
+                                    className="p-1 rounded text-muted opacity-60 sm:opacity-0 group-hover:opacity-100 hover:text-amber-300 hover:bg-surface-hover transition-all shrink-0"
+                                  >
+                                    <EyeOff className="w-3.5 h-3.5" />
+                                  </button>
                                 </Link>
                               </div>
                             )}

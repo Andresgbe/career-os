@@ -39,11 +39,13 @@ export default function ModuleNavGroups({
   onNavigate,
 }: ModuleNavGroupsProps) {
   const location = useLocation();
-  const { columns, positions, loading } = useBoardContext();
+  const { columns, positions, loading, isModuleDisabled } = useBoardContext();
   const { canView, isAdmin } = usePermissions();
   // Los módulos que esta cuenta puede abrir. El resto no se dibuja: un link
   // a una página que RLS deja vacía solo confunde.
-  const visibleModules = MODULES.filter((m) => canView(m.id));
+  const visibleModules = MODULES.filter(
+    (m) => canView(m.id) && !(isAdmin && isModuleDisabled(m.id))
+  );
   // null = no manual choice yet; fall back to auto-opening the group that
   // contains the current page. Once the user toggles anything, this takes
   // over completely so their choice sticks across navigation.

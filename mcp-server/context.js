@@ -47,9 +47,6 @@ export async function buildContext(supabase, includeKnowledge) {
   const out = [`Hoy es ${today.legible}. Zona horaria: America/Caracas.`];
 
   const [
-    blocks,
-    subjects,
-    evals,
     projects,
     finance,
     finCats,
@@ -58,19 +55,6 @@ export async function buildContext(supabase, includeKnowledge) {
     docs,
     tasks,
   ] = await Promise.all([
-      rows(
-        supabase
-          .from("grades_schedule_blocks")
-          .select("day,start_time,end_time,subject")
-          .is("person_id", null)
-      ),
-      rows(supabase.from("grades_subjects").select("id,name")),
-      rows(
-        supabase
-          .from("grades_evaluations")
-          .select("subject_id,name,eval_date,grade")
-          .not("eval_date", "is", null)
-      ),
       rows(supabase.from("personal_projects").select("*")),
     rows(
       supabase
@@ -98,26 +82,6 @@ export async function buildContext(supabase, includeKnowledge) {
           .neq("status", "hecha")
       ),
     ]);
-
-  const classes = blocks
-    .filter((b) => b.day === today.dayIndex)
-    .sort((a, b) => a.start_time.localeCompare(b.start_time))
-    .map((b) => `  ${b.start_time}-${b.end_time} ${b.subject}`);
-  out.push(
-    classes.length
-      ? `CLASES DE HOY:\n${classes.join("\n")}`
-      : "CLASES DE HOY: ninguna."
-  );
-
-  const subjectName = new Map(subjects.map((s) => [s.id, s.name]));
-  const upcoming = evals
-    .filter((e) => e.grade == null && e.eval_date >= today.date)
-    .sort((a, b) => a.eval_date.localeCompare(b.eval_date))
-    .slice(0, 8)
-    .map(
-      (e) => `  ${e.eval_date} — ${subjectName.get(e.subject_id) ?? "?"}: ${e.name}`
-    );
-  if (upcoming.length) out.push(`EVALUACIONES PRÓXIMAS:\n${upcoming.join("\n")}`);
 
   if (tasks.length) {
     const rank = { alta: 0, media: 1, baja: 2 };

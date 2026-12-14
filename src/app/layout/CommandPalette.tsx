@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, LayoutDashboard } from "lucide-react";
 import { ADMIN_MODULE, BRAIN_MODULE, MODULES, type ModuleDef } from "../../lib/modules";
+import { useBoardContext } from "../../features/dashboard/BoardContext";
 import { usePermissions } from "../../hooks/usePermissions";
 
 interface CommandPaletteProps {
@@ -15,12 +16,13 @@ const DASHBOARD: ModuleDef = { id: "dashboard", name: "Dashboard", path: "/", ic
 export default function CommandPalette({ onClose }: CommandPaletteProps) {
   const navigate = useNavigate();
   const { isAdmin, canView } = usePermissions();
+  const { isModuleDisabled } = useBoardContext();
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
 
   const all = [
     ...(isAdmin || canView("dashboard") ? [DASHBOARD] : []),
-    ...MODULES.filter((m) => canView(m.id)),
+    ...MODULES.filter((m) => canView(m.id) && !(isAdmin && isModuleDisabled(m.id))),
     ...(isAdmin ? [ADMIN_MODULE] : []),
     ...(isAdmin || canView("brain") ? [BRAIN_MODULE] : []),
   ];

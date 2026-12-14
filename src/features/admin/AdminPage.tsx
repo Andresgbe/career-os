@@ -7,9 +7,12 @@ import {
   Users,
   Ban,
   Check,
+  EyeOff,
+  RotateCcw,
 } from "lucide-react";
 import { errorMessage } from "../../lib/errors";
 import { BRAIN_MODULE, DASHBOARD_MODULE, MODULES } from "../../lib/modules";
+import { useBoardContext } from "../dashboard/BoardContext";
 import ConfirmDialog from "../../components/ConfirmDialog";
 import { getProjects } from "../projects/api";
 import type { ProjectRow } from "../projects/types";
@@ -62,6 +65,8 @@ export default function AdminPage() {
 
       <MyAccountCard />
 
+      <DisabledModulesCard />
+
       {loading ? (
         <p className="text-muted text-sm">Cargando...</p>
       ) : (
@@ -100,6 +105,57 @@ export default function AdminPage() {
         </div>
       )}
     </div>
+  );
+}
+
+// ============================================
+// MÓDULOS DESACTIVADOS
+// ============================================
+
+function DisabledModulesCard() {
+  const { disabledModules, enableModule } = useBoardContext();
+  const list = MODULES.filter((m) => disabledModules.includes(m.id));
+
+  return (
+    <section className="bg-surface border border-border rounded-xl p-5 space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold flex items-center gap-2">
+          <EyeOff className="w-4 h-4 text-primary" />
+          Módulos desactivados ({list.length})
+        </h2>
+      </div>
+
+      {list.length === 0 ? (
+        <p className="text-xs text-muted">
+          Todos tus módulos están activos. Puedes deshabilitar cualquiera desde
+          el tablero en Dashboard → Módulos.
+        </p>
+      ) : (
+        <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          {list.map((mod) => {
+            const Icon = mod.icon;
+            return (
+              <li
+                key={mod.id}
+                className="flex items-center justify-between gap-3 bg-background border border-border rounded-lg px-3 py-2.5"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="w-4 h-4 text-muted shrink-0" />
+                  <span className="text-sm font-medium truncate">{mod.name}</span>
+                </div>
+                <button
+                  onClick={() => enableModule(mod.id)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/15 text-primary-hover hover:bg-primary/25 text-xs font-medium transition-colors shrink-0"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Reactivar
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 }
 
