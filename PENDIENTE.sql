@@ -1550,3 +1550,19 @@ create policy "reports update" on storage.objects for update
   using (bucket_id = 'reports' and (public.nexus_is_admin() or public.nexus_can_edit('reports')));
 create policy "reports delete" on storage.objects for delete
   using (bucket_id = 'reports' and public.nexus_is_admin());
+
+
+-- ============================================================
+-- BLOQUE 39 — MALLA CURRICULAR: ESTADO "VIENDO" (in_progress)
+--
+-- Permite guardar el estado 'in_progress' además de 'seen' y 'tentative' en
+-- grades_curriculum_progress. Sin bloques DO: idempotente.
+-- ============================================================
+
+alter table grades_curriculum_progress
+  drop constraint if exists grades_curriculum_progress_status_check;
+
+alter table grades_curriculum_progress
+  add constraint grades_curriculum_progress_status_check
+    check (status in ('seen', 'in_progress', 'tentative'));
+
