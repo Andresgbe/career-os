@@ -1,5 +1,5 @@
 import { supabase } from "../../lib/supabase";
-import { fetchRates, RATE_CODE_MAP } from "../finance/dolarApi";
+import { fetchRates, RATE_CODE_MAP } from "../../lib/dolarApi";
 import {
   STARTER_CATEGORIES,
   STARTER_RATES,

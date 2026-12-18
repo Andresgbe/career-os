@@ -85,6 +85,12 @@ export const PRIORITY_CLASS: Record<TaskPriority, string> = {
   baja: "text-muted/70",
 };
 
+export const PRIORITY_BADGE_CLASS: Record<TaskPriority, string> = {
+  alta: "bg-rose-500/12 text-rose-300 border-rose-500/30",
+  media: "bg-amber-400/10 text-amber-300 border-amber-400/25",
+  baja: "bg-surface-hover text-muted border-border",
+};
+
 /** Fecha de hoy en Caracas, YYYY-MM-DD (para comparar con due_date). */
 export function caracasToday(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Caracas" }).format(new Date());

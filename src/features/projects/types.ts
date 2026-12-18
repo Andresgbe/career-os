@@ -158,6 +158,38 @@ export interface DossierFile {
   name: string; // the original file name, shown and used for the download
   path: string; // inside the private "project-dossier" bucket
   size: number;
+  uploaded_at?: string; // ISO timestamp set on upload
+  doc_date?: string; // YYYY-MM-DD, defaults to upload date, editable per document
+  mime_type?: string; // MIME type for preview detection
+}
+
+export function getDossierFileExtension(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return "FILE";
+  const ext = name.slice(dot + 1).trim().toUpperCase();
+  return ext.slice(0, 5) || "FILE";
+}
+
+export function getDossierPreviewKind(file: DossierFile): "pdf" | "image" | "none" {
+  const mime = (file.mime_type ?? "").toLowerCase();
+  if (mime === "application/pdf" || /\.pdf$/i.test(file.name)) return "pdf";
+  if (mime.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg)$/i.test(file.name)) return "image";
+  return "none";
+}
+
+export function formatDossierDate(value?: string | null): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = /^\d{4}-\d{2}-\d{2}$/.test(trimmed)
+    ? new Date(`${trimmed}T00:00:00`)
+    : new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString("es-VE", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 // A block the admin creates. The client only gets the row while

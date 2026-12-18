@@ -1,5 +1,6 @@
 import { supabase } from "../../lib/supabase";
 import { compressImage } from "../../lib/compressImage";
+import { todayIso } from "../../lib/dates";
 import {
   normalizeCurrencyGroup,
   PROJECT_STAGES,
@@ -997,14 +998,23 @@ export async function deleteDossierSection(section: DossierSectionRow): Promise<
 export async function uploadDossierFile(
   projectId: string,
   sectionId: string,
-  file: File
+  file: File,
+  docDate?: string
 ): Promise<DossierFile> {
   const id = crypto.randomUUID();
   const ext = file.name.includes(".") ? file.name.split(".").pop() : "";
   const path = `${projectId}/${sectionId}/${id}${ext ? `.${ext}` : ""}`;
   const { error } = await supabase.storage.from(DOSSIER_BUCKET).upload(path, file);
   if (error) throw error;
-  return { id, name: file.name, path, size: file.size };
+  return {
+    id,
+    name: file.name,
+    path,
+    size: file.size,
+    uploaded_at: new Date().toISOString(),
+    doc_date: docDate || todayIso(),
+    mime_type: file.type || undefined,
+  };
 }
 
 export async function deleteDossierFile(path: string): Promise<void> {
@@ -1012,11 +1022,14 @@ export async function deleteDossierFile(path: string): Promise<void> {
   if (error) throw error;
 }
 
-// The bucket is private, so each download gets a URL that expires in a minute
-export async function getDossierFileUrl(file: DossierFile): Promise<string> {
-  const { data, error } = await supabase.storage
-    .from(DOSSIER_BUCKET)
-    .createSignedUrl(file.path, 60, { download: file.name });
+// The bucket is private: download URLs expire in 60s with attachment headers,
+// while inline preview URLs expire in 10 minutes without attachment headers.
+export async function getDossierFileUrl(file: DossierFile, asDownload = true): Promise<string> {
+  const { data, error } = asDownload
+    ? await supabase.storage.from(DOSSIER_BUCKET).createSignedUrl(file.path, 60, {
+        download: file.name,
+      })
+    : await supabase.storage.from(DOSSIER_BUCKET).createSignedUrl(file.path, 60 * 10);
   if (error) throw error;
   return data.signedUrl;
 }

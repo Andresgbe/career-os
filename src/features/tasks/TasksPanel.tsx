@@ -4,9 +4,12 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  Clock,
   ListChecks,
+  Pencil,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -18,17 +21,17 @@ import { renderMarkdown, TASK_MD_CLASS } from "./markdown";
 import {
   caracasToday,
   checklistProgress,
-  timeAgo,
-  type ChecklistItem,
   formatDue,
   isOverdue,
-  PRIORITY_CLASS,
+  PRIORITY_BADGE_CLASS,
   PRIORITY_LABEL,
   sortDone,
   sortOpen,
   STATUS_CLASS,
   STATUS_LABEL,
   STATUS_ORDER,
+  timeAgo,
+  type ChecklistItem,
   type TaskFields,
   type TaskPriority,
   type TaskRow,
@@ -41,10 +44,16 @@ type Filter = "abiertas" | "hechas" | "todas";
 // marcando desde el chat sin tener que recargar.
 const REFRESH_MS = 30000;
 
-const EMPTY_DRAFT: TaskFields = { title: "", details: "", priority: "media", due_date: null, checklist: [] };
+const EMPTY_DRAFT: TaskFields = {
+  title: "",
+  details: "",
+  priority: "media",
+  due_date: null,
+  checklist: [],
+};
 
 const inputClass =
-  "w-full bg-background border border-border rounded-lg px-3 py-2 text-sm text-foreground placeholder:text-muted/60 focus:outline-none focus:border-primary";
+  "w-full bg-background border border-border rounded-xl px-3.5 py-2.5 text-sm text-foreground placeholder:text-muted/60 focus:outline-none focus:border-primary transition-colors";
 
 /**
  * Tareas que Andrés le deja al asistente. El asistente las ve por MCP
@@ -54,25 +63,29 @@ const inputClass =
 export default function TasksPanel() {
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [filter, setFilter] = useState<Filter>("abiertas");
+  const [search, setSearch] = useState("");
   const [draft, setDraft] = useState<TaskFields>(EMPTY_DRAFT);
-  const [showMore, setShowMore] = useState(false);
+  const [showChecklist, setShowChecklist] = useState(false);
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<TaskRow | null>(null);
   const [deleting, setDeleting] = useState<TaskRow | null>(null);
 
-  const load = useCallback(
-    () =>
-      getTasks()
-        .then((rows) => {
-          setTasks(rows);
-          setError("");
-        })
-        .catch((e) => setError(errorMessage(e, "No pude cargar las tareas")))
-        .finally(() => setLoading(false)),
-    []
-  );
+  const load = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      const rows = await getTasks();
+      setTasks(rows);
+      setError("");
+    } catch (e) {
+      setError(errorMessage(e, "No pude cargar las tareas"));
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -95,15 +108,34 @@ export default function TasksPanel() {
     };
   }, []);
 
-  const replace = (row: TaskRow) => setTasks((prev) => prev.map((t) => (t.id === row.id ? row : t)));
+  const replace = (row: TaskRow) =>
+    setTasks((prev) => prev.map((t) => (t.id === row.id ? row : t)));
 
   const open = useMemo(() => tasks.filter((t) => t.status !== "hecha").sort(sortOpen), [tasks]);
   const done = useMemo(() => tasks.filter((t) => t.status === "hecha").sort(sortDone), [tasks]);
-  const visible = filter === "abiertas" ? open : filter === "hechas" ? done : [...open, ...done];
-  const overdueCount = open.filter((t) => isOverdue(t)).length;
+  const inProgressCount = useMemo(
+    () => open.filter((t) => t.status === "en_curso").length,
+    [open]
+  );
+  const overdueCount = useMemo(() => open.filter((t) => isOverdue(t)).length, [open]);
 
-  async function handleAdd(e: React.FormEvent) {
-    e.preventDefault();
+  const baseVisible = useMemo(
+    () => (filter === "abiertas" ? open : filter === "hechas" ? done : [...open, ...done]),
+    [filter, open, done]
+  );
+
+  const visible = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return baseVisible;
+    return baseVisible.filter(
+      (t) =>
+        t.title.toLowerCase().includes(q) ||
+        t.details.toLowerCase().includes(q) ||
+        t.result.toLowerCase().includes(q)
+    );
+  }, [baseVisible, search]);
+
+  async function submitNewTask() {
     const title = draft.title.trim();
     if (!title || saving) return;
     setSaving(true);
@@ -112,13 +144,18 @@ export default function TasksPanel() {
       const row = await addTask({ ...draft, title, details: draft.details.trim() }, maxOrder + 1);
       setTasks((prev) => [...prev, row]);
       setDraft(EMPTY_DRAFT);
-      setShowMore(false);
+      setShowChecklist(false);
       if (filter === "hechas") setFilter("abiertas");
     } catch (err) {
       setError(errorMessage(err, "No pude guardar la tarea"));
     } finally {
       setSaving(false);
     }
+  }
+
+  async function handleAdd(e: React.FormEvent) {
+    e.preventDefault();
+    await submitNewTask();
   }
 
   async function setStatus(task: TaskRow, status: TaskStatus) {
@@ -145,126 +182,247 @@ export default function TasksPanel() {
     { id: "todas", label: "Todas", count: tasks.length },
   ];
 
+  const checklistCount = draft.checklist?.length ?? 0;
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Tareas para el asistente</h2>
-          <p className="text-sm text-muted">
-            Déjale tareas y sigue su avance. En el chat, pídele por ejemplo{" "}
-            <span className="text-foreground">"revisa mis tareas pendientes"</span>.
-          </p>
+    <div className="space-y-5">
+      {/* Header & KPI Strip */}
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-primary-hover">
+              ASISTENTE · GESTOR DE TAREAS
+            </p>
+            <h2 className="text-xl font-bold tracking-tight">Tareas para el asistente</h2>
+            <p className="text-sm text-muted">
+              Déjale instrucciones claras y sigue su avance. En el chat, pídele por ejemplo{" "}
+              <span className="text-foreground font-medium">&quot;revisa mis tareas pendientes&quot;</span>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => load()}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border bg-surface hover:bg-surface-hover text-xs font-medium shrink-0 transition-colors disabled:opacity-60"
+            title="Volver a cargar"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin text-primary-hover" : ""}`} />
+            Actualizar
+          </button>
         </div>
-        <button
-          onClick={() => load()}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
-          title="Volver a cargar"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          Actualizar
-        </button>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="bg-surface border border-border rounded-xl px-3.5 py-2.5">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-muted">Abiertas</p>
+            <p className="text-lg font-bold tabular-nums mt-0.5">{open.length}</p>
+          </div>
+          <div className="bg-surface border border-border rounded-xl px-3.5 py-2.5">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-muted flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+              En curso
+            </p>
+            <p className="text-lg font-bold tabular-nums mt-0.5">{inProgressCount}</p>
+          </div>
+          <div className="bg-surface border border-border rounded-xl px-3.5 py-2.5">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-muted flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              Completadas
+            </p>
+            <p className="text-lg font-bold tabular-nums mt-0.5">{done.length}</p>
+          </div>
+          <div className="bg-surface border border-border rounded-xl px-3.5 py-2.5">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-muted flex items-center gap-1.5">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  overdueCount > 0 ? "bg-rose-400" : "bg-muted/50"
+                }`}
+              />
+              Vencidas
+            </p>
+            <p
+              className={`text-lg font-bold tabular-nums mt-0.5 ${
+                overdueCount > 0 ? "text-rose-300" : ""
+              }`}
+            >
+              {overdueCount}
+            </p>
+          </div>
+        </div>
       </div>
 
-      {/* Nueva tarea */}
-      <form onSubmit={handleAdd} className="bg-surface border border-border rounded-xl p-3 space-y-3">
-        <div className="flex gap-2">
+      {/* Always-Visible Task Composer */}
+      <form
+        onSubmit={handleAdd}
+        className="bg-surface border border-border focus-within:border-primary/60 rounded-2xl p-4 sm:p-5 space-y-3 transition-colors"
+      >
+        <div className="space-y-2.5">
           <input
             value={draft.title}
             onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-            placeholder="Nueva tarea, por ejemplo: Prepara el guion del video del lunes"
-            className={inputClass}
+            placeholder="Nueva tarea (ej. Prepara el guion del video del lunes)"
+            className={`${inputClass} text-sm sm:text-base font-medium`}
             maxLength={300}
           />
-          <button
-            type="button"
-            onClick={() => setShowMore((v) => !v)}
-            className="shrink-0 flex items-center gap-1 px-2.5 sm:px-3 rounded-lg text-sm text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
-            aria-expanded={showMore}
-          >
-            <span className="hidden sm:inline">Más</span>
-            <ChevronDown className={`w-4 h-4 transition-transform ${showMore ? "rotate-180" : ""}`} />
-          </button>
+          <textarea
+            value={draft.details}
+            onChange={(e) => setDraft({ ...draft, details: e.target.value })}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                e.preventDefault();
+                submitNewTask();
+              }
+            }}
+            placeholder="Descripción o contexto (admite Markdown): qué hay que hacer, links, entregable esperado…"
+            rows={2}
+            className={`${inputClass} resize-y`}
+          />
+        </div>
+
+        {showChecklist && (
+          <div className="rounded-xl border border-border bg-background px-3.5 py-2.5">
+            <p className="font-mono text-[11px] uppercase tracking-wider text-muted mb-1.5 flex items-center gap-1.5">
+              <ListChecks className="w-3.5 h-3.5" />
+              Subtareas iniciales
+            </p>
+            <Checklist
+              items={draft.checklist ?? []}
+              onChange={(checklist) => setDraft({ ...draft, checklist })}
+              compact
+            />
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-border/70">
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex items-center gap-1 p-0.5 rounded-xl bg-background border border-border"
+              role="group"
+              aria-label="Prioridad"
+            >
+              {(["alta", "media", "baja"] as TaskPriority[]).map((p) => {
+                const active = draft.priority === p;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setDraft({ ...draft, priority: p })}
+                    aria-pressed={active}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                      active
+                        ? PRIORITY_BADGE_CLASS[p]
+                        : "border-transparent text-muted hover:text-foreground"
+                    }`}
+                  >
+                    {PRIORITY_LABEL[p]}
+                  </button>
+                );
+              })}
+            </div>
+
+            <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-background border border-border text-xs text-muted hover:border-primary/40 transition-colors">
+              <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+              <input
+                type="date"
+                aria-label="Fecha límite"
+                value={draft.due_date ?? ""}
+                onChange={(e) => setDraft({ ...draft, due_date: e.target.value || null })}
+                className="bg-transparent text-xs text-foreground focus:outline-none"
+              />
+            </label>
+
+            <button
+              type="button"
+              onClick={() => setShowChecklist((v) => !v)}
+              aria-expanded={showChecklist}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-medium transition-colors ${
+                showChecklist || checklistCount > 0
+                  ? "bg-primary/12 border-primary/30 text-primary-hover"
+                  : "bg-background border-border text-muted hover:text-foreground"
+              }`}
+            >
+              <ListChecks className="w-3.5 h-3.5" />
+              <span>Subtareas</span>
+              {checklistCount > 0 && (
+                <span className="font-mono text-[10px] px-1.5 py-0.2 rounded-full bg-primary/20 text-primary-hover tabular-nums">
+                  {checklistCount}
+                </span>
+              )}
+            </button>
+          </div>
+
           <button
             type="submit"
             disabled={!draft.title.trim() || saving}
             aria-label="Agregar tarea"
-            className="shrink-0 flex items-center gap-1.5 px-3 sm:px-4 rounded-lg bg-primary hover:bg-primary-hover text-white text-sm font-semibold disabled:opacity-40 transition-colors"
+            className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-primary hover:bg-primary-hover text-white text-sm font-medium disabled:opacity-40 transition-colors ml-auto"
           >
             <Plus className="w-4 h-4" />
-            <span className="hidden sm:inline">Agregar</span>
+            <span>{saving ? "Guardando…" : "Agregar tarea"}</span>
           </button>
         </div>
-        {showMore && (
-          <div className="grid gap-3 sm:grid-cols-[1fr_160px_170px]">
-            <textarea
-              value={draft.details}
-              onChange={(e) => setDraft({ ...draft, details: e.target.value })}
-              placeholder="Descripción (admite Markdown): qué hay que hacer, dónde, cómo sabes que está listo…"
-              rows={4}
-              className={`${inputClass} resize-y`}
-            />
-            <label className="text-xs text-muted space-y-1">
-              Prioridad
-              <PrioritySelect value={draft.priority} onChange={(priority) => setDraft({ ...draft, priority })} />
-            </label>
-            <label className="text-xs text-muted space-y-1">
-              Fecha límite
-              <input
-                type="date"
-                value={draft.due_date ?? ""}
-                onChange={(e) => setDraft({ ...draft, due_date: e.target.value || null })}
-                className={inputClass}
-              />
-            </label>
-            <div className="sm:col-span-3 rounded-lg border border-border bg-background px-3 py-2">
-              <p className="text-xs text-muted mb-1.5 flex items-center gap-1.5">
-                <ListChecks className="w-3.5 h-3.5" />
-                Subtareas
-              </p>
-              <Checklist
-                items={draft.checklist ?? []}
-                onChange={(checklist) => setDraft({ ...draft, checklist })}
-                compact
-              />
-            </div>
-          </div>
-        )}
       </form>
 
-      {/* Filtros */}
-      <div className="flex flex-wrap items-center gap-2">
-        {filters.map((f) => (
-          <button
-            key={f.id}
-            onClick={() => setFilter(f.id)}
-            className={`px-3 py-1.5 rounded-lg text-sm transition-colors ${
-              filter === f.id ? "bg-surface-hover text-foreground font-medium" : "text-muted hover:text-foreground"
-            }`}
-          >
-            {f.label} <span className="text-muted">{f.count}</span>
-          </button>
-        ))}
-        {overdueCount > 0 && (
-          <span className="ml-auto text-xs text-red-300">
-            {overdueCount === 1 ? "1 tarea vencida" : `${overdueCount} tareas vencidas`}
-          </span>
-        )}
+      {/* Filter & Search Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-1 bg-surface border border-border rounded-xl p-1">
+          {filters.map((f) => {
+            const active = filter === f.id;
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  active
+                    ? "bg-primary text-white shadow-sm"
+                    : "text-muted hover:text-foreground hover:bg-surface-hover"
+                }`}
+              >
+                <span>{f.label}</span>
+                <span
+                  className={`font-mono text-[11px] tabular-nums ${
+                    active ? "text-white/80" : "text-muted"
+                  }`}
+                >
+                  {f.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative flex-1 min-w-[200px] max-w-xs">
+          <Search className="w-3.5 h-3.5 text-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Buscar tareas..."
+            className="w-full bg-surface border border-border rounded-xl pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted/60 focus:outline-none focus:border-primary transition-colors"
+          />
+        </div>
       </div>
 
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && (
+        <div className="bg-red-500/10 border border-red-500/40 text-red-400 px-4 py-3 rounded-xl text-sm">
+          {error}
+        </div>
+      )}
 
       {loading ? (
         <p className="text-sm text-muted py-6">Cargando…</p>
       ) : visible.length === 0 ? (
-        <div className="text-center py-12 border border-dashed border-border rounded-xl">
+        <div className="text-center py-12 px-4 border border-dashed border-border rounded-2xl bg-surface/40">
           <p className="text-sm text-muted">
-            {filter === "hechas"
-              ? "Todavía no hay tareas hechas."
-              : "No hay tareas abiertas. Escribe una arriba para dejársela al asistente."}
+            {search.trim()
+              ? "No hay tareas que coincidan con esa búsqueda."
+              : filter === "hechas"
+                ? "Todavía no hay tareas hechas."
+                : "No hay tareas abiertas. Escribe una arriba para dejársela al asistente."}
           </p>
         </div>
       ) : (
-        <ul className="space-y-2">
+        <ul className="space-y-2.5">
           {visible.map((task) => (
             <TaskItem
               key={task.id}
@@ -275,7 +433,9 @@ export default function TasksPanel() {
                 try {
                   replace(await updateTask(task.id, { checklist }));
                 } catch (err) {
-                  setError(errorMessage(err, "No pude guardar las subtareas (¿corriste el BLOQUE 32?)"));
+                  setError(
+                    errorMessage(err, "No pude guardar las subtareas (¿corriste el BLOQUE 32?)")
+                  );
                   load();
                 }
               }}
@@ -335,156 +495,230 @@ function TaskItem({
   const [expanded, setExpanded] = useState(false);
   const progress = checklistProgress(task.checklist);
   const hasMore = !!task.details || progress.total > 0 || !!task.result;
-  const html = useMemo(() => (expanded && task.details ? renderMarkdown(task.details) : ""), [expanded, task.details]);
+  const html = useMemo(
+    () => (expanded && task.details ? renderMarkdown(task.details) : ""),
+    [expanded, task.details]
+  );
+
+  const accentBorder = isDone
+    ? "border-l-emerald-500/70"
+    : overdue || task.priority === "alta"
+      ? "border-l-rose-400/80"
+      : task.status === "en_curso"
+        ? "border-l-sky-400/80"
+        : task.status === "bloqueada"
+          ? "border-l-amber-400/80"
+          : "border-l-border";
 
   return (
     <li
       onClick={onEdit}
-      onKeyDown={(e) => e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && onEdit()}
+      onKeyDown={(e) =>
+        e.target === e.currentTarget && (e.key === "Enter" || e.key === " ") && onEdit()
+      }
       tabIndex={0}
       role="button"
       aria-label={`Abrir tarea: ${task.title}`}
-      className="group cursor-pointer bg-surface border border-border hover:border-primary/50 hover:bg-surface-hover/40 rounded-xl p-3 grid grid-cols-[auto_minmax(0,1fr)] sm:grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-2 transition-colors focus:outline-none focus-visible:border-primary"
+      className={`group cursor-pointer bg-surface border border-border border-l-2 ${accentBorder} hover:border-primary/45 rounded-2xl p-4 space-y-2.5 transition-all focus:outline-none focus-visible:border-primary`}
     >
-      <button
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggle();
-        }}
-        aria-label={isDone ? "Marcar como pendiente" : "Marcar como hecha"}
-        className={`mt-0.5 w-5 h-5 shrink-0 rounded-full border flex items-center justify-center transition-colors ${
-          isDone ? "bg-emerald-500 border-emerald-500" : "border-muted/50 hover:border-primary"
-        }`}
-      >
-        {isDone && <Check className="w-3.5 h-3.5 text-white" />}
-      </button>
+      {/* Top row: check + title + inline controls */}
+      <div className="flex items-start gap-3">
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggle();
+          }}
+          aria-label={isDone ? "Marcar como pendiente" : "Marcar como hecha"}
+          className={`mt-0.5 w-5 h-5 shrink-0 rounded-full border flex items-center justify-center transition-colors ${
+            isDone ? "bg-emerald-500 border-emerald-500" : "border-muted/50 hover:border-primary"
+          }`}
+        >
+          {isDone && <Check className="w-3.5 h-3.5 text-white" />}
+        </button>
 
-      <div className="flex-1 min-w-0">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className={`text-left text-sm font-medium ${isDone ? "line-through text-muted" : ""}`}>
+        <div className="flex-1 min-w-0">
+          <h3
+            className={`text-sm sm:text-[15px] font-semibold leading-snug break-words ${
+              isDone ? "line-through text-muted" : ""
+            }`}
+          >
             {task.title}
-          </span>
-          {!isDone && (
-            <span className={`text-[11px] font-medium ${PRIORITY_CLASS[task.priority]}`}>
-              {PRIORITY_LABEL[task.priority]}
-            </span>
-          )}
-          {task.due_date && (
-            <span
-              className={`flex items-center gap-1 text-[11px] ${overdue ? "text-red-300" : "text-muted"}`}
-              title={overdue ? "Vencida" : "Fecha límite"}
-            >
-              <CalendarDays className="w-3 h-3" />
-              {formatDue(task.due_date)}
-              {overdue && " · vencida"}
-            </span>
-          )}
-          {progress.total > 0 && (
-            <span
-              className={`flex items-center gap-1 text-[11px] ${
-                progress.done === progress.total ? "text-emerald-300" : "text-muted"
-              }`}
-              title="Subtareas completadas"
-            >
-              <ListChecks className="w-3 h-3" />
-              {progress.done}/{progress.total}
-            </span>
-          )}
-          {task.updated_by === "agent" && (
-            <span
-              className="flex items-center gap-1 text-[11px] text-primary-hover"
-              title="El asistente fue el último en tocarla"
-            >
-              <Bot className="w-3 h-3" />
-              Asistente
-            </span>
-          )}
+          </h3>
         </div>
 
-        {progress.total > 0 && (
-          <div className="mt-1.5 h-1 rounded-full bg-background overflow-hidden max-w-xs">
-            <div
-              className="h-full bg-emerald-500 transition-all"
-              style={{ width: `${(progress.done / progress.total) * 100}%` }}
+        <div
+          className="flex items-center gap-1 shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <select
+            value={task.status}
+            onChange={(e) => onStatus(e.target.value as TaskStatus)}
+            aria-label="Estado"
+            className={`text-[11px] font-medium rounded-lg px-2.5 py-1 border-0 cursor-pointer focus:outline-none ${STATUS_CLASS[task.status]}`}
+          >
+            {STATUS_ORDER.map((s) => (
+              <option key={s} value={s} className="bg-surface text-foreground">
+                {STATUS_LABEL[s]}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-label={expanded ? "Contraer" : "Ver detalle"}
+            aria-expanded={expanded}
+            title={hasMore ? "Ver detalle" : "Ver detalle y agregar subtareas"}
+            className="p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
+          >
+            <ChevronDown
+              className={`w-4 h-4 transition-transform ${expanded ? "rotate-180" : ""}`}
             />
-          </div>
+          </button>
+          <button
+            type="button"
+            onClick={onDelete}
+            aria-label="Borrar tarea"
+            className="p-1.5 rounded-lg text-muted opacity-70 sm:opacity-0 group-hover:opacity-100 hover:text-red-400 hover:bg-surface-hover transition-all"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Description preview */}
+      {!expanded && task.details && (
+        <p className="pl-8 text-xs sm:text-[13px] text-muted leading-relaxed line-clamp-2 whitespace-pre-line">
+          {task.details}
+        </p>
+      )}
+
+      {/* Metadata pills row */}
+      <div className="pl-8 flex flex-wrap items-center gap-2 text-[11px]">
+        {!isDone && (
+          <span
+            className={`inline-flex items-center px-2 py-0.5 rounded-full border font-medium ${PRIORITY_BADGE_CLASS[task.priority]}`}
+          >
+            {PRIORITY_LABEL[task.priority]}
+          </span>
         )}
 
-        {!expanded && task.details && (
-          <p className="mt-1 text-xs text-muted line-clamp-2 whitespace-pre-line">{task.details}</p>
+        {task.due_date && (
+          <span
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border ${
+              overdue
+                ? "bg-rose-500/12 border-rose-500/30 text-rose-300 font-medium"
+                : "bg-background border-border text-muted"
+            }`}
+            title={overdue ? "Vencida" : "Fecha límite"}
+          >
+            <CalendarDays className="w-3 h-3" />
+            {formatDue(task.due_date)}
+            {overdue && " · vencida"}
+          </span>
         )}
 
-        {expanded && (
-          <div className="mt-3 space-y-3">
-            {task.details && (
-              <div>
-                <p className="text-[11px] uppercase tracking-wide text-muted mb-0.5">Descripción</p>
-                <div className={TASK_MD_CLASS} dangerouslySetInnerHTML={{ __html: html }} />
-              </div>
-            )}
+        {progress.total > 0 && (
+          <span
+            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border tabular-nums ${
+              progress.done === progress.total
+                ? "bg-emerald-500/12 border-emerald-500/30 text-emerald-300"
+                : "bg-background border-border text-muted"
+            }`}
+            title="Subtareas completadas"
+          >
+            <ListChecks className="w-3 h-3" />
+            {progress.done}/{progress.total}
+            <span className="w-10 h-1 rounded-full bg-surface-hover overflow-hidden">
+              <span
+                className="block h-full bg-emerald-500 transition-all"
+                style={{ width: `${(progress.done / progress.total) * 100}%` }}
+              />
+            </span>
+          </span>
+        )}
+
+        {task.updated_by === "agent" && (
+          <span
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-primary/12 border border-primary/25 text-primary-hover font-medium"
+            title="El asistente fue el último en tocarla"
+          >
+            <Bot className="w-3 h-3" />
+            Asistente
+          </span>
+        )}
+
+        <span className="inline-flex items-center gap-1 text-muted ml-auto">
+          <Clock className="w-3 h-3" />
+          {timeAgo(task.updated_at)}
+        </span>
+      </div>
+
+      {/* Assistant report callout */}
+      {!expanded && task.result && (
+        <div className="ml-8 rounded-xl bg-primary/5 border border-primary/20 px-3.5 py-2.5 space-y-1">
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-primary-hover flex items-center gap-1.5">
+            <Bot className="w-3 h-3" />
+            Reporte del asistente
+          </p>
+          <p className="text-xs text-foreground whitespace-pre-line line-clamp-4">{task.result}</p>
+        </div>
+      )}
+
+      {/* Expanded panel */}
+      {expanded && (
+        <div
+          className="ml-8 pt-2.5 border-t border-border/70 space-y-3"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {task.details && (
             <div>
-              <p className="text-[11px] uppercase tracking-wide text-muted mb-1">Subtareas</p>
-              <div onClick={(e) => e.stopPropagation()}>
-                <Checklist items={task.checklist} onChange={onChecklist} />
-              </div>
+              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted mb-1">
+                Descripción
+              </p>
+              <div
+                className={`${TASK_MD_CLASS} bg-background border border-border rounded-xl px-3.5 py-2.5`}
+                dangerouslySetInnerHTML={{ __html: html }}
+              />
             </div>
-            {task.result && (
-              <div className="rounded-lg bg-background border border-border px-3 py-2">
-                <p className="text-[11px] uppercase tracking-wide text-muted mb-0.5">Reporte del asistente</p>
-                <p className="text-xs text-foreground whitespace-pre-line">{task.result}</p>
-              </div>
-            )}
+          )}
+
+          <div>
+            <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-muted mb-1">
+              Subtareas
+            </p>
+            <div className="bg-background border border-border rounded-xl px-3.5 py-2">
+              <Checklist items={task.checklist} onChange={onChecklist} />
+            </div>
+          </div>
+
+          {task.result && (
+            <div className="rounded-xl bg-primary/5 border border-primary/20 px-3.5 py-2.5 space-y-1">
+              <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-primary-hover flex items-center gap-1.5">
+                <Bot className="w-3 h-3" />
+                Reporte del asistente
+              </p>
+              <p className="text-xs text-foreground whitespace-pre-line">{task.result}</p>
+            </div>
+          )}
+
+          <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
             <p className="text-[11px] text-muted">
               Creada {timeAgo(task.created_at)}
               {task.updated_at !== task.created_at && ` · actualizada ${timeAgo(task.updated_at)}`}
               {task.completed_at && ` · terminada ${timeAgo(task.completed_at)}`}
             </p>
+            <button
+              type="button"
+              onClick={onEdit}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-surface-hover hover:bg-border text-xs font-medium transition-colors"
+            >
+              <Pencil className="w-3 h-3" />
+              Editar
+            </button>
           </div>
-        )}
-
-        {!expanded && task.result && (
-          <div className="mt-2 rounded-lg bg-background border border-border px-3 py-2">
-            <p className="text-[11px] uppercase tracking-wide text-muted mb-0.5">Reporte del asistente</p>
-            <p className="text-xs text-foreground whitespace-pre-line line-clamp-4">{task.result}</p>
-          </div>
-        )}
-      </div>
-
-      <div
-        className="col-span-2 sm:col-span-1 flex flex-row sm:flex-col items-center sm:items-end justify-between sm:justify-start gap-2 pl-8 sm:pl-0"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <select
-          value={task.status}
-          onChange={(e) => onStatus(e.target.value as TaskStatus)}
-          aria-label="Estado"
-          className={`text-[11px] font-medium rounded-md px-2 py-1 border-0 cursor-pointer focus:outline-none ${STATUS_CLASS[task.status]}`}
-        >
-          {STATUS_ORDER.map((s) => (
-            <option key={s} value={s} className="bg-surface text-foreground">
-              {STATUS_LABEL[s]}
-            </option>
-          ))}
-        </select>
-        <div className="flex items-center gap-0.5">
-          <button
-            onClick={() => setExpanded((v) => !v)}
-            aria-label={expanded ? "Contraer" : "Ver detalle"}
-            aria-expanded={expanded}
-            title={hasMore ? "Ver detalle" : "Ver detalle y agregar subtareas"}
-            className="p-1 rounded text-muted hover:text-foreground transition"
-          >
-            <ChevronDown className={`w-4 h-4 transition-transform ${expanded ? "rotate-180" : ""}`} />
-          </button>
         </div>
-        <button
-          onClick={onDelete}
-          aria-label="Borrar tarea"
-          className="p-1 rounded text-muted opacity-60 sm:opacity-0 group-hover:opacity-100 hover:text-red-400 transition"
-        >
-          <Trash2 className="w-4 h-4" />
-        </button>
-      </div>
+      )}
     </li>
   );
 }
@@ -543,19 +777,29 @@ function TaskEditModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4"
+      onClick={onClose}
+    >
       <div
-        className="relative bg-surface border border-border rounded-xl p-5 w-full max-w-6xl max-h-[92dvh] overflow-y-auto space-y-5 p-4 sm:p-7"
+        className="relative bg-surface border border-border rounded-2xl w-full max-w-6xl max-h-[92dvh] overflow-y-auto space-y-5 p-5 sm:p-7 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <button
+          type="button"
           onClick={onClose}
           aria-label="Cerrar"
-          className="absolute top-3 right-3 p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-surface-hover"
+          className="absolute top-4 right-4 p-1.5 rounded-lg text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
-        <h3 className="text-lg font-semibold pr-8">Editar tarea</h3>
+
+        <div className="space-y-1 pr-8">
+          <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-primary-hover">
+            EDITAR TAREA
+          </p>
+          <h3 className="text-lg font-semibold">Detalle y seguimiento</h3>
+        </div>
 
         <label className="block text-xs text-muted space-y-1">
           Título
@@ -566,85 +810,105 @@ function TaskEditModal({
             maxLength={300}
           />
         </label>
+
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-        <div className="text-xs text-muted space-y-1">
-          <div className="flex items-center justify-between">
-            <span>Descripción (Markdown)</span>
-            <span className="flex gap-1">
-              {[false, true].map((p) => (
-                <button
-                  key={String(p)}
-                  type="button"
-                  onClick={() => setPreview(p)}
-                  className={`px-2 py-0.5 rounded ${preview === p ? "bg-surface-hover text-foreground" : "hover:text-foreground"}`}
+          <div className="text-xs text-muted space-y-1">
+            <div className="flex items-center justify-between">
+              <span>Descripción (Markdown)</span>
+              <span className="flex gap-1">
+                {[false, true].map((p) => (
+                  <button
+                    key={String(p)}
+                    type="button"
+                    onClick={() => setPreview(p)}
+                    className={`px-2 py-0.5 rounded-lg ${
+                      preview === p ? "bg-surface-hover text-foreground" : "hover:text-foreground"
+                    }`}
+                  >
+                    {p ? "Vista previa" : "Escribir"}
+                  </button>
+                ))}
+              </span>
+            </div>
+            {preview ? (
+              <div
+                className={`${TASK_MD_CLASS} min-h-[10rem] lg:min-h-[22rem] rounded-xl border border-border bg-background px-3.5 py-2.5`}
+                dangerouslySetInnerHTML={{
+                  __html: details.trim()
+                    ? renderMarkdown(details)
+                    : "<p class='text-muted'>Sin descripción.</p>",
+                }}
+              />
+            ) : (
+              <textarea
+                value={details}
+                onChange={(e) => setDetails(e.target.value)}
+                rows={9}
+                placeholder="Qué hay que hacer, contexto, links, cómo saber que está lista…"
+                className={`${inputClass} resize-y lg:min-h-[22rem]`}
+              />
+            )}
+          </div>
+
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
+              <label className="text-xs text-muted space-y-1">
+                Estado
+                <select
+                  value={status}
+                  onChange={(e) => setStatus(e.target.value as TaskStatus)}
+                  className={inputClass}
                 >
-                  {p ? "Vista previa" : "Escribir"}
-                </button>
-              ))}
-            </span>
+                  {STATUS_ORDER.map((s) => (
+                    <option key={s} value={s}>
+                      {STATUS_LABEL[s]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs text-muted space-y-1">
+                Prioridad
+                <PrioritySelect value={priority} onChange={setPriority} />
+              </label>
+              <label className="text-xs text-muted space-y-1">
+                Fecha límite
+                <input
+                  type="date"
+                  value={dueDate}
+                  onChange={(e) => setDueDate(e.target.value)}
+                  className={inputClass}
+                />
+              </label>
+            </div>
+
+            <div className="text-xs text-muted space-y-1">
+              Subtareas
+              <div className="rounded-xl border border-border bg-background px-3.5 py-2.5">
+                <Checklist items={checklist} onChange={setChecklist} />
+              </div>
+            </div>
+
+            <label className="block text-xs text-muted space-y-1">
+              Reporte del asistente
+              <textarea
+                value={result}
+                onChange={(e) => setResult(e.target.value)}
+                rows={6}
+                placeholder="Lo escribe el asistente al avanzar o terminar."
+                className={`${inputClass} resize-y`}
+              />
+            </label>
           </div>
-          {preview ? (
-            <div
-              className={`${TASK_MD_CLASS} min-h-[10rem] lg:min-h-[22rem] rounded-lg border border-border bg-background px-3 py-2`}
-              dangerouslySetInnerHTML={{ __html: details.trim() ? renderMarkdown(details) : "<p class='text-muted'>Sin descripción.</p>" }}
-            />
-          ) : (
-            <textarea
-              value={details}
-              onChange={(e) => setDetails(e.target.value)}
-              rows={9}
-              placeholder="Qué hay que hacer, contexto, links, cómo saber que está lista…"
-              className={`${inputClass} resize-y lg:min-h-[22rem]`}
-            />
-          )}
-        </div>
-        <div className="space-y-4">
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
-          <label className="text-xs text-muted space-y-1">
-            Estado
-            <select value={status} onChange={(e) => setStatus(e.target.value as TaskStatus)} className={inputClass}>
-              {STATUS_ORDER.map((s) => (
-                <option key={s} value={s}>
-                  {STATUS_LABEL[s]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="text-xs text-muted space-y-1">
-            Prioridad
-            <PrioritySelect value={priority} onChange={setPriority} />
-          </label>
-          <label className="text-xs text-muted space-y-1">
-            Fecha límite
-            <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} className={inputClass} />
-          </label>
-        </div>
-        <div className="text-xs text-muted space-y-1">
-          Subtareas
-          <div className="rounded-lg border border-border bg-background px-3 py-2">
-            <Checklist items={checklist} onChange={setChecklist} />
-          </div>
-        </div>
-        <label className="block text-xs text-muted space-y-1">
-          Reporte del asistente
-          <textarea
-            value={result}
-            onChange={(e) => setResult(e.target.value)}
-            rows={6}
-            placeholder="Lo escribe el asistente al avanzar o terminar."
-            className={`${inputClass} resize-y`}
-          />
-        </label>
-        </div>
         </div>
 
         {error && <p className="text-sm text-red-400">{error}</p>}
 
         <div className="flex sm:justify-end pt-1">
           <button
+            type="button"
             onClick={save}
             disabled={saving}
-            className="w-full sm:w-auto px-5 py-2.5 rounded-lg bg-primary hover:bg-primary-hover text-white text-sm font-semibold disabled:opacity-50 transition-colors"
+            className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-primary hover:bg-primary-hover text-white text-sm font-semibold disabled:opacity-50 transition-colors"
           >
             {saving ? "Guardando…" : "Guardar cambios"}
           </button>
@@ -654,9 +918,19 @@ function TaskEditModal({
   );
 }
 
-function PrioritySelect({ value, onChange }: { value: TaskPriority; onChange: (p: TaskPriority) => void }) {
+function PrioritySelect({
+  value,
+  onChange,
+}: {
+  value: TaskPriority;
+  onChange: (p: TaskPriority) => void;
+}) {
   return (
-    <select value={value} onChange={(e) => onChange(e.target.value as TaskPriority)} className={inputClass}>
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value as TaskPriority)}
+      className={inputClass}
+    >
       {(["alta", "media", "baja"] as TaskPriority[]).map((p) => (
         <option key={p} value={p}>
           {PRIORITY_LABEL[p]}

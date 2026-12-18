@@ -8,7 +8,6 @@ import MedicalPage from "../features/medical/MedicalPage";
 import ContentPage from "../features/content/ContentPage";
 import ProjectsPage from "../features/projects/ProjectsPage";
 import ProjectWorkspacePage from "../features/projects/ProjectWorkspacePage";
-import FinancePage from "../features/finance/FinancePage";
 import AgencyFinancePage from "../features/agency-finance/AgencyFinancePage";
 import ReportsPage from "../features/reports/ReportsPage";
 import PasswordsPage from "../features/passwords/PasswordsPage";
@@ -43,7 +42,6 @@ export const router = createBrowserRouter([
         path: "projects/:id",
         element: guard("projects", <ProjectWorkspacePage />),
       },
-      { path: "finance", element: guard("finance", <FinancePage />) },
       { path: "agency-finance", element: guard("agency-finance", <AgencyFinancePage />) },
       { path: "reports", element: guard("reports", <ReportsPage />) },
       { path: "passwords", element: guard("passwords", <PasswordsPage />) },

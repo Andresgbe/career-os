@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, FileText, Paperclip, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, Eye, FileText, Paperclip, Pencil, Plus, Trash2, X } from "lucide-react";
 import ConfirmDialog from "../../../components/ConfirmDialog";
 import { errorMessage } from "../../../lib/errors";
 import {
@@ -13,6 +13,7 @@ import {
   type DossierPaymentFields,
 } from "../api";
 import type { DossierFile, DossierPaymentRow, DossierSectionRow } from "../types";
+import DossierFilePreviewModal from "./DossierFilePreviewModal";
 
 interface DossierPaymentsProps {
   section: DossierSectionRow;
@@ -144,6 +145,10 @@ export default function DossierPayments({ section, canManage, onUpdate }: Dossie
   const [editingTotal, setEditingTotal] = useState(false);
   const [draftTotal, setDraftTotal] = useState("");
   const [draftCurrency, setDraftCurrency] = useState("USD");
+  const [previewReceipt, setPreviewReceipt] = useState<{
+    file: DossierFile;
+    fallbackDate?: string;
+  } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -277,38 +282,56 @@ export default function DossierPayments({ section, canManage, onUpdate }: Dossie
           </button>
         </div>
       ) : total !== null ? (
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          <div className="px-3.5 py-3 rounded-lg bg-background border border-border">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs text-muted">Monto total</p>
-              {canManage && (
-                <button
-                  onClick={startEditingTotal}
-                  className="p-0.5 rounded text-muted hover:text-primary"
-                  title="Cambiar monto total"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-              )}
+        <div className="space-y-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            <div className="px-3.5 py-3 rounded-xl bg-background border border-border">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-mono text-[11px] uppercase tracking-wider text-muted">
+                  Monto total
+                </p>
+                {canManage && (
+                  <button
+                    onClick={startEditingTotal}
+                    className="p-0.5 rounded text-muted hover:text-primary"
+                    title="Cambiar monto total"
+                  >
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <p className="text-sm font-semibold tabular-nums mt-1">
+                {formatMoney(total, currency)}
+              </p>
             </div>
-            <p className="text-sm font-semibold mt-1">{formatMoney(total, currency)}</p>
+            <div className="px-3.5 py-3 rounded-xl bg-background border border-border">
+              <p className="font-mono text-[11px] uppercase tracking-wider text-muted">Pagado</p>
+              <p className="text-sm font-semibold tabular-nums text-emerald-300 mt-1">
+                {formatMoney(paid, currency)}
+              </p>
+            </div>
+            <div className="px-3.5 py-3 rounded-xl bg-background border border-border">
+              <p className="font-mono text-[11px] uppercase tracking-wider text-muted">
+                {pending < 0 ? "Pagado de más" : "Pendiente"}
+              </p>
+              <p
+                className={`text-sm font-semibold tabular-nums mt-1 ${
+                  pending > 0 ? "text-amber-300" : "text-emerald-300"
+                }`}
+              >
+                {formatMoney(Math.abs(pending), currency)}
+              </p>
+            </div>
           </div>
-          <div className="px-3.5 py-3 rounded-lg bg-background border border-border">
-            <p className="text-xs text-muted">Pagado</p>
-            <p className="text-sm font-semibold text-emerald-300 mt-1">
-              {formatMoney(paid, currency)}
-            </p>
-          </div>
-          <div className="px-3.5 py-3 rounded-lg bg-background border border-border">
-            <p className="text-xs text-muted">{pending < 0 ? "Pagado de más" : "Pendiente"}</p>
-            <p
-              className={`text-sm font-semibold mt-1 ${
-                pending > 0 ? "text-amber-300" : "text-emerald-300"
-              }`}
-            >
-              {formatMoney(Math.abs(pending), currency)}
-            </p>
-          </div>
+          {total > 0 && (
+            <div className="space-y-1">
+              <div className="h-1.5 w-full rounded-full bg-background overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-emerald-400 transition-all"
+                  style={{ width: `${Math.min(100, Math.round((paid / total) * 100))}%` }}
+                />
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -383,11 +406,17 @@ export default function DossierPayments({ section, canManage, onUpdate }: Dossie
                   {payment.files.map((file) => (
                     <button
                       key={file.id}
-                      onClick={() => download(file)}
+                      type="button"
+                      onClick={() =>
+                        setPreviewReceipt({
+                          file,
+                          fallbackDate: payment.date || payment.created_at,
+                        })
+                      }
                       className="flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-full bg-surface-hover hover:bg-border text-xs transition-colors"
-                      title={`Descargar ${file.name}`}
+                      title={`Previsualizar ${file.name}`}
                     >
-                      <FileText className="w-3.5 h-3.5 text-primary-hover shrink-0" />
+                      <Eye className="w-3.5 h-3.5 text-primary-hover shrink-0" />
                       <span className="truncate">{file.name}</span>
                     </button>
                   ))}
@@ -415,6 +444,15 @@ export default function DossierPayments({ section, canManage, onUpdate }: Dossie
           sectionId={sectionId}
           onClose={() => setModal(null)}
           onSave={save}
+        />
+      )}
+
+      {previewReceipt && (
+        <DossierFilePreviewModal
+          file={previewReceipt.file}
+          fallbackDate={previewReceipt.fallbackDate}
+          onClose={() => setPreviewReceipt(null)}
+          onDownload={download}
         />
       )}
 

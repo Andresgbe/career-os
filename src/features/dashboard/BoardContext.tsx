@@ -21,14 +21,25 @@ import type { ColumnRow, ModulePositionRow } from "./types";
 
 const DEFAULT_COLUMN_NAME = "Módulos";
 const DISABLED_MODULES_KEY = "nexus:disabled-modules";
+const DEFAULT_HIDDEN_MODULES = ["pipeline"];
+const DEFAULT_HIDDEN_INIT_KEY = "nexus:default-hidden-pipeline-v1";
 
 function readDisabledModules(): string[] {
   try {
     const raw = localStorage.getItem(DISABLED_MODULES_KEY);
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
+    const current = Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+    if (!localStorage.getItem(DEFAULT_HIDDEN_INIT_KEY)) {
+      const merged = Array.from(new Set([...current, ...DEFAULT_HIDDEN_MODULES]));
+      localStorage.setItem(DISABLED_MODULES_KEY, JSON.stringify(merged));
+      localStorage.setItem(DEFAULT_HIDDEN_INIT_KEY, "1");
+      return merged;
+    }
+    return current;
   } catch {
-    return [];
+    return DEFAULT_HIDDEN_MODULES;
   }
 }
 

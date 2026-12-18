@@ -48,24 +48,31 @@ export default function ProjectCard({
   const spotlightToday = spotlight?.due === today;
 
   return (
-    <article className="bg-surface border border-border hover:border-primary/45 rounded-2xl p-4 flex flex-col gap-3.5 transition-all hover:-translate-y-0.5">
+    <article
+      onClick={() => onOpen("board")}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen("board");
+        }
+      }}
+      role="button"
+      tabIndex={0}
+      className="bg-surface border border-border hover:border-primary/45 rounded-2xl p-4 flex flex-col gap-3.5 transition-all hover:-translate-y-0.5 cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+    >
       {/* Identity header */}
       <div className="flex items-start gap-3">
-        <button
-          onClick={() => onOpen("board")}
+        <div
           className="w-11 h-11 rounded-xl flex items-center justify-center text-sm font-bold shrink-0"
           style={{ backgroundColor: `${accent}22`, color: accent }}
         >
           {projectInitials(project.name)}
-        </button>
+        </div>
 
         <div className="flex-1 min-w-0">
-          <button
-            onClick={() => onOpen("board")}
-            className="text-left text-base font-semibold tracking-tight hover:text-primary-hover truncate block w-full"
-          >
+          <h3 className="text-left text-base font-semibold tracking-tight group-hover:text-primary-hover truncate block w-full">
             {project.name}
-          </button>
+          </h3>
           <p className="text-xs text-muted truncate mt-0.5">
             {project.client ? (
               <>
@@ -208,20 +215,32 @@ export default function ProjectCard({
 
         <div className="flex items-center gap-1">
           <button
-            onClick={() => onOpen("board")}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen("board");
+            }}
             className="px-2 py-1 rounded-lg text-xs text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
           >
             Board
           </button>
           <button
-            onClick={() => onOpen("messages")}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen("messages");
+            }}
             className="px-2 py-1 rounded-lg text-xs text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
           >
             Chat
           </button>
           {access !== null && (
             <button
-              onClick={() => onOpen("dossier")}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen("dossier");
+              }}
               className="px-2 py-1 rounded-lg text-xs text-muted hover:text-foreground hover:bg-surface-hover transition-colors"
             >
               Dossier

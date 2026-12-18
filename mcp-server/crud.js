@@ -46,11 +46,6 @@ export const TABLES = {
   // Reportes
   report_categories: { module: "reports", about: "Categorías o entornos de reportes (Redes sociales, Finanzas, Pagos, etc.).", columns: "name, description, color, sort_order" },
   report_entries: { module: "reports", about: "Reportes semanales o puntuales en Markdown/texto con PDFs adjuntos.", columns: "category_id, title, period_label, report_date (YYYY-MM-DD), summary, content (Markdown), files (array), pinned" },
-  // Finanzas
-  finance_transactions: { module: "finance", about: "Movimientos de dinero (preferí add_transaction para registrar, calcula la tasa).", columns: "(ver fila)" },
-  finance_categories: { module: "finance", about: "Categorías de ingresos y gastos.", columns: "(ver fila)" },
-  finance_bills: { module: "finance", about: "Deudas y cuentas por pagar.", columns: "name, description, amount, interest_rate, due_date (YYYY-MM-DD), paid" },
-  finance_monthly_budget: { module: "finance", about: "Presupuesto mensual.", columns: "(ver fila)" },
   // Finanzas de la agencia
   agency_finance_categories: { module: "agency-finance", about: "Categorías personalizables de ingresos y gastos de la agencia.", columns: "name, kind (income|expense|both), default_cost_type (fixed|variable|payroll|other), color, sort_order" },
   agency_finance_rates: { module: "agency-finance", about: "Tasas de cambio y formas de pago de la agencia (per_usd = unidades por 1 USD BCV).", columns: "code, label, currency, per_usd, updated_at" },

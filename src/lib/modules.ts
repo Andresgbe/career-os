@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { Bike, Stethoscope, Video, Laptop, Landmark, Building2, FileBarChart2, KeyRound, ShieldCheck, Brain, Radar, LayoutDashboard } from "lucide-react";
+import { Bike, Stethoscope, Video, Laptop, Building2, FileBarChart2, KeyRound, ShieldCheck, Brain, Radar, LayoutDashboard } from "lucide-react";
 
 export interface ModuleDef {
   id: string;
@@ -38,12 +38,6 @@ export const MODULES: ModuleDef[] = [
     name: "Pipeline",
     path: "/pipeline",
     icon: Radar,
-  },
-  {
-    id: "finance",
-    name: "Finance",
-    path: "/finance",
-    icon: Landmark,
   },
   {
     id: "agency-finance",

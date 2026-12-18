@@ -286,11 +286,6 @@ export default function ProjectsPage() {
             AGENCY CRM · DELIVERY COMMAND CENTER
           </p>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">Projects</h1>
-          <p className="text-sm text-muted">
-            {isAdmin
-              ? "Manage active client work, delivery progress, and your pinned priority tasks."
-              : "Projects shared with you."}
-          </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
